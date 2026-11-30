@@ -51,3 +51,13 @@ def test_cookbook_compares_against_built_in_rubric_with_human_labels() -> None:
     assert "ImageCoherenceGrader(model=model)  # built-in rubric" in source
     assert "CorrelationAnalyzer()" in source
     assert '"human_score"' in source
+
+
+def test_cookbook_shows_grader_errors_in_the_table() -> None:
+    """Failed evaluations appear in the table and never reach the analyzer,
+    instead of crashing the example on a GraderError's missing ``.score``."""
+    source = COOKBOOK_PATH.read_text(encoding="utf-8")
+
+    assert "from openjudge.graders.schema import GraderError, GraderResult, GraderScore" in source
+    assert "isinstance(result, GraderError)" in source
+    assert "no successful evaluations" in source

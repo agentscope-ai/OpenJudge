@@ -35,7 +35,7 @@ from typing import Any, Dict, List
 from openjudge.analyzer.validation import CorrelationAnalyzer
 from openjudge.generator.simple_rubric import TaskBasedRubricGenerator
 from openjudge.graders.multimodal import ImageCoherenceGrader, MLLMImage
-from openjudge.graders.schema import GraderScore
+from openjudge.graders.schema import GraderError, GraderResult, GraderScore
 from openjudge.models.openai_chat_model import OpenAIChatModel
 
 # =============================================================================
@@ -107,6 +107,17 @@ def _pearson_note() -> str:
     return "Agreement = Pearson correlation between grader scores and human labels (CorrelationAnalyzer)."
 
 
+def _fmt_cell(result: GraderResult) -> str:
+    """Table cell for one evaluation: the score, or why it failed.
+
+    A failed evaluation comes back as ``GraderError`` and has no ``.score``;
+    surfacing its message keeps the example running instead of crashing.
+    """
+    if isinstance(result, GraderError):
+        return f"error: {result.error[:24]}"
+    return f"{result.score:.2f}"
+
+
 async def main() -> None:
     """Generate rubrics once, judge every candidate against them, compare
     the generated rubric with the built-in one against human labels."""
@@ -131,8 +142,8 @@ async def main() -> None:
     default_grader = ImageCoherenceGrader(model=model)  # built-in rubric
     custom_grader = ImageCoherenceGrader(model=model, rubrics=rubrics)  # generated
 
-    default_results: List[GraderScore] = []
-    custom_results: List[GraderScore] = []
+    default_results: List[GraderResult] = []
+    custom_results: List[GraderResult] = []
     for sample in SAMPLES:
         response = _response_for(sample)
         default_results.append(await default_grader.aevaluate(response=response))
@@ -144,15 +155,25 @@ async def main() -> None:
     print(f"\n{'sample':<8}{'human':<8}{'built-in':<10}{'generated':<11}")
     for i, sample in enumerate(SAMPLES):
         human = sample.get("human_score", "-")
-        print(f"{i + 1:<8}{human:<8}{default_results[i].score:<10.2f}{custom_results[i].score:<11.2f}")
+        print(f"{i + 1:<8}{human:<8}{_fmt_cell(default_results[i]):<10}{_fmt_cell(custom_results[i]):<11}")
 
     has_human_labels = all("human_score" in s for s in SAMPLES)
     if has_human_labels:
-        dataset = [{"label": s["human_score"]} for s in SAMPLES]
         analyzer = CorrelationAnalyzer()
         print("\n" + _pearson_note())
         for name, results in [("built-in rubric", default_results), ("generated rubrics", custom_results)]:
-            analysis = analyzer.analyze(dataset, results)
+            # Pair each label with its own result and drop failed evaluations,
+            # so GraderError never reaches the analyzer and labels stay aligned.
+            scored = [
+                (sample["human_score"], result)
+                for sample, result in zip(SAMPLES, results)
+                if isinstance(result, GraderScore)
+            ]
+            if not scored:
+                print(f"  {name:<18} correlation with human labels: n/a (no successful evaluations)")
+                continue
+            dataset = [{"label": human} for human, _ in scored]
+            analysis = analyzer.analyze(dataset, [result for _, result in scored])
             print(f"  {name:<18} correlation with human labels: {analysis.correlation:.3f}")
         print(
             "\nInterpretation: the variant with the higher correlation tracks human "
