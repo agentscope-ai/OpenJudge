@@ -137,21 +137,30 @@ class TestConsistencyAnalyzer:
         assert legacy == current
         assert legacy.metadata["paired_evaluations"] == 3
 
-    @pytest.mark.parametrize("first_empty, second_empty", [(True, False), (False, True), (True, True)])
-    def test_legacy_empty_run(self, first_empty, second_empty):
-        """An empty run in the legacy API yields the existing no-results report."""
-        scores = [GraderScore(name="test", score=value, reason="ok") for value in [0.0, 1.0]]
-
-        result = ConsistencyAnalyzer().analyze([] if first_empty else scores, [] if second_empty else scores)
+    def test_legacy_both_runs_empty(self):
+        """Two empty runs in the legacy API yield the existing no-results report."""
+        result = ConsistencyAnalyzer().analyze([], [])
 
         assert result.consistency == 0.0
         assert result.metadata["explanation"] == "No results provided for consistency calculation"
+
+    @pytest.mark.parametrize("legacy", [True, False])
+    @pytest.mark.parametrize("first_empty", [True, False])
+    def test_one_empty_run_is_rejected(self, first_empty, legacy):
+        """One empty run is a length mismatch, not a 0.0 consistency score."""
+        scores = [GraderScore(name="test", score=value, reason="ok") for value in [0.0, 1.0]]
+        first, second = ([], scores) if first_empty else (scores, [])
+        analyzer = ConsistencyAnalyzer()
+
+        with pytest.raises(ValueError, match="got 0 and 2" if first_empty else "got 2 and 0"):
+            if legacy:
+                analyzer.analyze(first, second)
+            else:
+                analyzer.analyze([{}, {}], first, second)
 
     def test_explicit_empty_second_run_is_not_a_legacy_call(self):
         """The dataset must never stand in for an explicitly empty second run."""
         first = [GraderScore(name="test", score=value, reason="ok") for value in [0.0, 1.0]]
 
-        result = ConsistencyAnalyzer().analyze([{}, {}], first, [])
-
-        assert result.consistency == 0.0
-        assert result.metadata["explanation"] == "No results provided for consistency calculation"
+        with pytest.raises(ValueError, match="got 2 and 0"):
+            ConsistencyAnalyzer().analyze([{}, {}], first, [])

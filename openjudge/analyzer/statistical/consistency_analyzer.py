@@ -115,7 +115,16 @@ class ConsistencyAnalyzer(BaseAnalyzer):
             first_run_results = grader_results
             second_run_results = another_grader_results
 
-        if not first_run_results or not second_run_results:
+        # Results are paired by position, so a length mismatch would silently
+        # drop the tail of the longer run. Check before the empty-run shortcut
+        # so one empty run is rejected rather than reported as 0.0.
+        if len(first_run_results) != len(second_run_results):
+            raise ValueError(
+                "Both runs must have the same number of results, "
+                f"got {len(first_run_results)} and {len(second_run_results)}",
+            )
+
+        if not first_run_results:
             logger.warning(
                 "No results provided for consistency calculation",
             )
@@ -125,14 +134,6 @@ class ConsistencyAnalyzer(BaseAnalyzer):
                 metadata={
                     "explanation": "No results provided for consistency calculation",
                 },
-            )
-
-        # Results are paired by position, so a length mismatch would silently
-        # drop the tail of the longer run.
-        if len(first_run_results) != len(second_run_results):
-            raise ValueError(
-                "Both runs must have the same number of results, "
-                f"got {len(first_run_results)} and {len(second_run_results)}",
             )
 
         # Collect scores from both runs
