@@ -11,8 +11,9 @@ Demonstrates the generate-once-reuse-everywhere pattern for rubrics:
             and judge every candidate against the SAME criteria.
     Step 3: Compare the generated rubrics against the grader's built-in
             rubric on the same samples. When human labels are available,
-            report each variant's Pearson correlation with the human scores
-            (via CorrelationAnalyzer).
+            report each variant's coverage and its Pearson correlation with
+            the human scores (via CorrelationAnalyzer), both computed on the
+            shared subset of labeled samples that both variants scored.
 
 Why generate once and reuse? Rubric generation costs one extra LLM call per
 task, not per candidate. Reusing one rubric also keeps every candidate on
@@ -30,7 +31,7 @@ labels to reproduce the agreement comparison on your data.
 
 import asyncio
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from openjudge.analyzer.validation import CorrelationAnalyzer
 from openjudge.generator.simple_rubric import TaskBasedRubricGenerator
@@ -118,6 +119,26 @@ def _fmt_cell(result: GraderResult) -> str:
     return f"{result.score:.2f}"
 
 
+def _shared_labeled_results(
+    samples: List[Dict[str, Any]],
+    default_results: List[GraderResult],
+    custom_results: List[GraderResult],
+) -> List[Tuple[Any, GraderScore, GraderScore]]:
+    """Labeled samples where BOTH rubrics returned a valid score.
+
+    Both correlations are computed on this same subset, so a difference
+    between them cannot come from the two variants being evaluated on
+    different samples.
+    """
+    return [
+        (sample["human_score"], default_result, custom_result)
+        for sample, default_result, custom_result in zip(samples, default_results, custom_results)
+        if "human_score" in sample
+        and isinstance(default_result, GraderScore)
+        and isinstance(custom_result, GraderScore)
+    ]
+
+
 async def main() -> None:
     """Generate rubrics once, judge every candidate against them, compare
     the generated rubric with the built-in one against human labels."""
@@ -157,31 +178,35 @@ async def main() -> None:
         human = sample.get("human_score", "-")
         print(f"{i + 1:<8}{human:<8}{_fmt_cell(default_results[i]):<10}{_fmt_cell(custom_results[i]):<11}")
 
-    has_human_labels = all("human_score" in s for s in SAMPLES)
-    if has_human_labels:
-        analyzer = CorrelationAnalyzer()
-        print("\n" + _pearson_note())
-        for name, results in [("built-in rubric", default_results), ("generated rubrics", custom_results)]:
-            # Pair each label with its own result and drop failed evaluations,
-            # so GraderError never reaches the analyzer and labels stay aligned.
-            scored = [
-                (sample["human_score"], result)
-                for sample, result in zip(SAMPLES, results)
-                if isinstance(result, GraderScore)
-            ]
-            if not scored:
-                print(f"  {name:<18} correlation with human labels: n/a (no successful evaluations)")
-                continue
-            dataset = [{"label": human} for human, _ in scored]
-            analysis = analyzer.analyze(dataset, [result for _, result in scored])
-            print(f"  {name:<18} correlation with human labels: {analysis.correlation:.3f}")
-        print(
-            "\nInterpretation: the variant with the higher correlation tracks human "
-            "judgments more closely. Run this on a larger labeled sample of your own "
-            "data before drawing conclusions."
-        )
-    else:
+    # Coverage: how many samples each rubric scored successfully.
+    print("\nCoverage (samples scored successfully):")
+    for name, results in [("built-in rubric", default_results), ("generated rubrics", custom_results)]:
+        scored = sum(1 for result in results if isinstance(result, GraderScore))
+        print(f"  {name:<18} {scored}/{len(SAMPLES)} samples")
+
+    if not any("human_score" in sample for sample in SAMPLES):
         print("\nAdd 'human_score' labels to the samples to enable the agreement comparison.")
+        return
+
+    # Both correlations use the SAME subset: labeled samples where BOTH
+    # rubrics returned a valid score. A difference between the two
+    # correlations then cannot come from evaluating on different samples.
+    shared = _shared_labeled_results(SAMPLES, default_results, custom_results)
+    print("\n" + _pearson_note())
+    print(f"  shared subset: {len(shared)}/{len(SAMPLES)} labeled samples scored by both rubrics")
+    if not shared:
+        print("  correlation with human labels: n/a (no labeled sample was scored by both rubrics)")
+        return
+    analyzer = CorrelationAnalyzer()
+    dataset = [{"label": human} for human, _, _ in shared]
+    for name, column in [("built-in rubric", 1), ("generated rubrics", 2)]:
+        analysis = analyzer.analyze(dataset, [row[column] for row in shared])
+        print(f"  {name:<18} correlation with human labels: {analysis.correlation:.3f}")
+    print(
+        "\nInterpretation: the variant with the higher correlation tracks human "
+        "judgments more closely. Run this on a larger labeled sample of your own "
+        "data before drawing conclusions."
+    )
 
 
 if __name__ == "__main__":

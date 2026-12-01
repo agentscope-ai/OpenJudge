@@ -616,7 +616,7 @@ multimodal grading lives at [`cookbooks/image_coherence_rubrics`](../../cookbook
 
 1. **Generate once** — `TaskBasedRubricGenerator` turns a shared task description into criteria with a single LLM call.
 2. **Reuse everywhere** — the generated criteria are passed to `ImageCoherenceGrader(rubrics=...)`, so every candidate is judged against identical standards (no template editing needed).
-3. **Compare against the default** — the same candidates are scored by the built-in rubric and the generated one, and `CorrelationAnalyzer` reports each variant's Pearson correlation with human labels.
+3. **Compare against the default** — the same candidates are scored by the built-in rubric and the generated one, and `CorrelationAnalyzer` reports each variant's Pearson correlation with human labels. Coverage is reported per variant, and both correlations use the same subset of labeled samples that both variants scored.
 
 ```python
 from openjudge.generator.simple_rubric import TaskBasedRubricGenerator
