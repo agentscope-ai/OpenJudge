@@ -12,6 +12,7 @@ from loguru import logger
 from scipy.optimize import linear_sum_assignment
 
 from openjudge.evaluation_strategy import BaseEvaluationStrategy
+from openjudge.graders.agent.utils import parse_tool_arguments
 from openjudge.graders.base_grader import (
     BaseGrader,
     GraderError,
@@ -100,13 +101,8 @@ class ToolCallStepSequenceMatchGrader(BaseGrader):
                     function = chat_tool.get("function", chat_tool)
                     raw_args = function.get("arguments", "{}")
 
-                    if isinstance(raw_args, dict):
-                        params = raw_args
-                    else:
-                        try:
-                            params = json.loads(raw_args)
-                        except json.JSONDecodeError:
-                            params = {}
+                    # Unparseable arguments only match identical raw text
+                    params = parse_tool_arguments(raw_args)
 
                     # Prepare the tool information
                     tool_info = {
@@ -140,13 +136,8 @@ class ToolCallStepSequenceMatchGrader(BaseGrader):
                 function = tool_call.get("function", tool_call)
                 raw_args = function.get("arguments", "{}")
 
-                if isinstance(raw_args, dict):
-                    params = raw_args
-                else:
-                    try:
-                        params = json.loads(raw_args)
-                    except json.JSONDecodeError:
-                        params = {}
+                # Unparseable arguments only match identical raw text
+                params = parse_tool_arguments(raw_args)
 
                 tool_info = {
                     "name": function.get("name", ""),

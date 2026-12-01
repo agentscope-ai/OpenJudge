@@ -4,6 +4,7 @@ Agent Action Utilities
 This module provides utility functions for analyzing agent action behaviors,
 including action-observation pair extraction and similarity calculations.
 """
+import json
 from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger
@@ -175,9 +176,43 @@ def format_history(history: Optional[list] = None, include_tags: bool = True) ->
     return "\n".join(lines)
 
 
+UNPARSEABLE_ARGUMENTS_KEY = "__unparseable_arguments__"
+
+
+def parse_tool_arguments(raw_arguments: Any) -> Dict[str, Any]:
+    """
+    Parse a tool call's ``arguments`` field into a dict.
+
+    Dicts pass through; JSON strings are decoded. Anything else — text that is
+    not valid JSON, valid JSON that is not an object, or a non-string value —
+    is kept under ``UNPARSEABLE_ARGUMENTS_KEY`` with the raw text as the
+    value, so two calls with different malformed arguments compare as
+    different instead of silently matching as empty arguments, while identical
+    raw text still matches. The marker also makes the parse failure visible
+    in grader metadata.
+
+    Args:
+        raw_arguments: The ``arguments`` value of a tool call.
+
+    Returns:
+        A dict of arguments; unparseable input is wrapped under the marker key.
+    """
+    if isinstance(raw_arguments, dict):
+        return raw_arguments
+    try:
+        parsed = json.loads(raw_arguments)
+    except (TypeError, ValueError):
+        parsed = None
+    if isinstance(parsed, dict):
+        return parsed
+    return {UNPARSEABLE_ARGUMENTS_KEY: str(raw_arguments)}
+
+
 __all__ = [
+    "UNPARSEABLE_ARGUMENTS_KEY",
     "extract_action_observation_pairs",
     "calculate_text_similarity",
     "calculate_semantic_similarity",
     "format_history",
+    "parse_tool_arguments",
 ]
