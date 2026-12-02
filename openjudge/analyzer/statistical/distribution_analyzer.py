@@ -123,9 +123,8 @@ class DistributionAnalyzer(BaseAnalyzer):
             Standard deviation: 0.1
         """
         if not grader_results:
-            logger.warning(
-                "No grader results provided for distribution calculation",
-            )
+            explanation = "No grader results provided for distribution calculation"
+            logger.warning(explanation)
             return DistributionAnalysisResult(
                 name=self.name,
                 mean=0.0,
@@ -133,9 +132,7 @@ class DistributionAnalyzer(BaseAnalyzer):
                 stdev=0.0,
                 min_score=0.0,
                 max_score=0.0,
-                metadata={
-                    "explanation": "No grader results provided for distribution calculation",
-                },
+                metadata=self._coverage_metadata([], 0, explanation),
             )
 
         # Extract scores from grader results
@@ -152,9 +149,7 @@ class DistributionAnalyzer(BaseAnalyzer):
                 stdev=0.0,
                 min_score=0.0,
                 max_score=0.0,
-                metadata={
-                    "explanation": "No valid scores found in grader results",
-                },
+                metadata=self._coverage_metadata(grader_results, 0, "No valid scores found in grader results"),
             )
 
         # Calculate statistical metrics

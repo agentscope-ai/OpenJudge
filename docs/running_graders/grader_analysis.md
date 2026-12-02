@@ -57,6 +57,7 @@ analyzer = DistributionAnalyzer()
 report = analyzer.analyze(dataset, results["correctness"])
 
 print(f"Mean score: {report.mean}")
+print(f"Scores used: {report.metadata['valid_results']} of {report.metadata['total_samples']}")
 print(f"Standard deviation: {report.stdev}")
 print(f"Score range: {report.min_score} to {report.max_score}")
 ```
