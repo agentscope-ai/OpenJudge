@@ -685,6 +685,36 @@ class TestTrajectoryStepEfficiencyGraderUnit:
         assert result.metadata["redundant_steps"] == 0
         assert result.score == 1.0
 
+    @pytest.mark.asyncio
+    async def test_distinguishes_arguments_containing_signature_delimiters(self):
+        """Distinct arguments stay productive even when tool observations match."""
+        grader = TrajectoryStepEfficiencyGrader()
+        messages = []
+        for index, args in enumerate(('{"a": "x,b=y"}', '{"a": "x", "b": "y"}')):
+            call_id = f"call_{index}"
+            messages.extend(
+                [
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": call_id,
+                                "function": {"name": "search", "arguments": args},
+                                "type": "function",
+                            }
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": call_id, "name": "search", "content": "same result"},
+                ]
+            )
+
+        result = await grader.aevaluate(messages=messages)
+
+        assert result.metadata["productive_steps"] == 2
+        assert result.metadata["redundant_steps"] == 0
+        assert result.score == 1.0
+
 
 # ==================== QUALITY TESTS ====================
 

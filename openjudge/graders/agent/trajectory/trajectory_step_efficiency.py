@@ -20,13 +20,6 @@ from openjudge.graders.agent.utils import (
 from openjudge.graders.base_grader import BaseGrader, GraderMode, GraderScore
 
 
-def _signature_value(value: Any) -> Any:
-    """Render an argument value so nested key order does not affect the signature."""
-    if isinstance(value, (dict, list)):
-        return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
-    return value
-
-
 class TrajectoryStepEfficiencyGrader(BaseGrader):
     """
     Grader for evaluating the step efficiency of agent trajectories.
@@ -133,20 +126,14 @@ class TrajectoryStepEfficiencyGrader(BaseGrader):
 
             # Check action redundancy
             function = action.get("function", {})
-            current_signature = function.get("name", "")
-            raw_args = function.get("arguments", "{}")
-            args = raw_args
-            if isinstance(raw_args, str):
-                try:
-                    args = json.loads(raw_args)
-                except json.JSONDecodeError:
-                    args = None
-            if isinstance(args, dict):
-                current_signature += ": " + ",".join(f"{k}={_signature_value(v)}" for k, v in sorted(args.items()))
-            elif isinstance(args, list):
-                current_signature += ": " + _signature_value(args)
-            elif raw_args is not None and raw_args != "":
-                current_signature += ": " + str(raw_args)
+            name = function.get("name", "")
+            args = function.get("arguments", "{}")
+            try:
+                parsed_args = json.loads(args) if isinstance(args, str) else args
+                serialized_args = json.dumps(parsed_args, sort_keys=True, ensure_ascii=False, default=str)
+            except json.JSONDecodeError:
+                serialized_args = args
+            current_signature = (name, serialized_args)
 
             action_redundant = current_signature in previous_signatures
 
@@ -155,7 +142,7 @@ class TrajectoryStepEfficiencyGrader(BaseGrader):
                 redundant_details.append(
                     {
                         "step": i,
-                        "signature": current_signature,
+                        "signature": f"{name}: {serialized_args}",
                         "reason": "Both action and observation are redundant",
                     }
                 )
