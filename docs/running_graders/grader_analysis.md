@@ -123,12 +123,16 @@ OpenJudge provides several built-in comparative analysis for examining model per
 | Analysis Name | Functionality |
 |---------------|---------------|
 | [AccuracyAnalyzer](../../openjudge/analyzer/validation/accuracy_analyzer.py#L15-L60) | Measures the accuracy of your model's evaluation when ground truth labels are available for comparison |
-| [F1ScoreAnalyzer](../../openjudge/analyzer/validation/f1_score_analyzer.py#L17-L74) | Calculates F1 scores balancing precision and recall for comprehensive evaluation, particularly useful for imbalanced datasets |
+| [F1ScoreAnalyzer](../../openjudge/analyzer/validation/f1_score_analyzer.py#L17-L74) | Calculates positive-class F1 for scalar 0/1 labels and thresholded grader scores, or set-overlap F1 when results provide `metadata["predictions"]` |
 | [FalsePositiveAnalyzer](../../openjudge/analyzer/validation/false_positive_analyzer.py#L15-L50) | Identifies instances where the model incorrectly identifies positive cases, helping to understand over-estimation patterns |
 | [FalseNegativeAnalyzer](../../openjudge/analyzer/validation/false_negative_analyzer.py#L15-L50) | Identifies instances where the model fails to detect actual positive cases, helping to understand under-estimation patterns |
 | [PrecisionAnalyzer](../../openjudge/analyzer/validation/precision_analyzer.py#L15-L56) | Calculates precision of the model's positive predictions compared to actual positive cases |
 | [RecallAnalyzer](../../openjudge/analyzer/validation/recall_analyzer.py#L15-L56) | Calculates recall of the model's ability to identify all actual positive cases |
 | [CorrelationAnalyzer](../../openjudge/analyzer/validation/correlation_analyzer.py#L16-L60) | Evaluates the correlation between different metrics or evaluation criteria to understand relationships in model performance |
+
+For binary labels, `F1ScoreAnalyzer` applies `prediction_threshold` to each grader score and computes positive-class F1.
+For example, labels `1` and `0` with scores `0.9` and `0.1` produce F1 = 1.0 at the default threshold of 0.5.
+When a result supplies `metadata["predictions"]`, the analyzer instead compares those predicted items with the label set.
 
 ## Next Steps
 

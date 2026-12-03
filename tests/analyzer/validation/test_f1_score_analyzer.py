@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """Tests for the F1ScoreAnalyzer."""
 
+import numpy as np
 import pytest
 
 from openjudge.analyzer.validation import F1ScoreAnalysisResult, F1ScoreAnalyzer
+from openjudge.analyzer.validation.precision_analyzer import PrecisionAnalyzer
+from openjudge.analyzer.validation.recall_analyzer import RecallAnalyzer
 from openjudge.graders.schema import GraderError, GraderScore
 
 
@@ -15,6 +18,78 @@ class TestF1ScoreAnalyzer:
         """Test successful initialization."""
         analyzer = F1ScoreAnalyzer()
         assert analyzer.name == "F1 Score Analysis"
+
+    def test_binary_scores_match_precision_and_recall(self):
+        """Thresholded scores use positive-class F1 for scalar 0/1 labels."""
+        dataset = [{"label": 1}, {"label": 0}, {"label": 1}, {"label": 0}]
+        grader_results = [
+            GraderScore(name="test", score=score, reason="binary prediction") for score in (0.9, 0.1, 0.8, 0.2)
+        ]
+
+        result = F1ScoreAnalyzer().analyze(dataset, grader_results)
+
+        assert result.precision == PrecisionAnalyzer().analyze(dataset, grader_results).precision == 1.0
+        assert result.recall == RecallAnalyzer().analyze(dataset, grader_results).recall == 1.0
+        assert result.f1_score == 1.0
+        assert result.metadata["true_positives"] == 2
+        assert result.metadata["false_positives"] == 0
+        assert result.metadata["false_negatives"] == 0
+
+    def test_binary_scores_count_false_positives_and_negatives(self):
+        """Only the positive class contributes to binary F1 counts."""
+        dataset = [{"label": 1}, {"label": 1}, {"label": 0}, {"label": 0}]
+        grader_results = [
+            GraderScore(name="test", score=score, reason="binary prediction") for score in (0.9, 0.2, 0.8, 0.1)
+        ]
+
+        result = F1ScoreAnalyzer().analyze(dataset, grader_results)
+
+        assert result.precision == PrecisionAnalyzer().analyze(dataset, grader_results).precision == 0.5
+        assert result.recall == RecallAnalyzer().analyze(dataset, grader_results).recall == 0.5
+        assert result.f1_score == 0.5
+        assert result.metadata["true_positives"] == 1
+        assert result.metadata["false_positives"] == 1
+        assert result.metadata["false_negatives"] == 1
+
+    def test_binary_scores_use_configured_threshold(self):
+        """A score equal to the threshold predicts the positive class."""
+        dataset = [{"label": 1}, {"label": 0}]
+        grader_results = [
+            GraderScore(name="test", score=0.7, reason="positive"),
+            GraderScore(name="test", score=0.69, reason="negative"),
+        ]
+
+        result = F1ScoreAnalyzer(prediction_threshold=0.7).analyze(dataset, grader_results)
+
+        assert result.f1_score == 1.0
+        assert result.metadata["true_positives"] == 1
+        assert result.metadata["false_positives"] == 0
+        assert result.metadata["false_negatives"] == 0
+
+    def test_binary_scores_accept_numpy_scalar_labels(self):
+        """Numeric labels from NumPy-backed datasets use binary F1 semantics."""
+        dataset = [{"label": np.int64(1)}, {"label": np.int64(0)}]
+        grader_results = [
+            GraderScore(name="test", score=0.8, reason="positive"),
+            GraderScore(name="test", score=0.2, reason="negative"),
+        ]
+
+        result = F1ScoreAnalyzer().analyze(dataset, grader_results)
+
+        assert result.f1_score == 1.0
+
+    def test_explicit_predictions_keep_set_semantics_for_scalar_labels(self):
+        """A supplied prediction set takes precedence over a scalar score."""
+        dataset = [{"label": 1}, {"label": 0}]
+        grader_results = [
+            GraderScore(name="test", score=0.1, reason="explicit", metadata={"predictions": {1}}),
+            GraderScore(name="test", score=0.9, reason="explicit", metadata={"predictions": {0}}),
+        ]
+
+        result = F1ScoreAnalyzer().analyze(dataset, grader_results)
+
+        assert result.f1_score == 1.0
+        assert result.metadata["true_positives"] == 2
 
     def test_analyze_perfect_f1_score(self):
         """Test analyze method with perfect F1 score."""

@@ -2,10 +2,11 @@
 """F1 score analyzer for computing precision, recall, and F1 scores of graders.
 
 This module provides an analyzer for computing the F1 score of graders by comparing
-their results against ground truth label sets in the data. It calculates precision,
-recall, and F1 score for cases where both predictions and ground truth are sets of items.
+their results against ground truth labels. It supports binary labels with scalar
+grader scores and set-valued predictions supplied in result metadata.
 """
 
+from numbers import Real
 from typing import List
 
 from loguru import logger
@@ -58,12 +59,12 @@ class F1ScoreAnalysisResult(AnalysisResult):
 class F1ScoreAnalyzer(BaseValidationAnalyzer):
     """Analyzer for computing F1 scores of graders.
 
-    This analyzer computes the F1 score of a grader by comparing their results
-    against label sets in the data. It calculates precision, recall, and F1 score
-    for cases where both predictions and ground truth are sets of items.
+    This analyzer computes precision, recall, and F1 from binary labels and
+    thresholded grader scores, or from sets of predicted and expected items.
 
-    The analyzer expects the ground truth to be present in the data samples as sets
-    and the grader results to contain set information that can be evaluated.
+    The analyzer expects ground truth in the data samples. For set-valued labels,
+    predictions are read from result metadata; for scalar 0/1 labels, grader
+    scores are thresholded unless explicit predictions are provided.
 
     Attributes:
         name (str): Name of the analyzer, defaults to "F1 Score Analysis".
@@ -109,15 +110,15 @@ class F1ScoreAnalyzer(BaseValidationAnalyzer):
     ) -> F1ScoreAnalysisResult:
         """Compute the F1 score of a grader based on evaluation results.
 
-        Calculates precision, recall, and F1 score for a grader by comparing their
-        predicted sets with the ground truth sets in the data.
+        Calculates precision, recall, and F1 score by comparing either thresholded
+        binary scores or predicted sets with the ground truth labels.
 
         Args:
             dataset: The data samples that were evaluated. Each dict represents one sample
-                with its input parameters and ground truth sets.
+                with its input parameters and ground truth labels.
             grader_results: The evaluation results from a single
                 grader, organized as a list of GraderResult objects, one for each sample.
-            label_path: The key or path to extract the ground truth label set from each sample.
+            label_path: The key or path to extract the ground truth label from each sample.
                        Defaults to "label". Can be a nested path like "labels.correct_answers".
             **kwargs: Additional keyword arguments.
 
@@ -164,13 +165,27 @@ class F1ScoreAnalyzer(BaseValidationAnalyzer):
 
         # Iterate over each sample and compare grader results with label values
         for sample, grader_result in zip(dataset, grader_results):
-            label_set = self._extract(sample, label_path)
-            if label_set is None:
+            label = self._extract(sample, label_path)
+            if label is None:
                 continue
 
             if not grader_result:
                 continue
             valid_results += 1
+
+            # Match PrecisionAnalyzer and RecallAnalyzer for scalar binary labels.
+            # Explicit metadata predictions retain the set-based interpretation.
+            if (
+                isinstance(label, Real)
+                and label in (0, 1)
+                and isinstance(grader_result, GraderScore)
+                and "predictions" not in grader_result.metadata
+            ):
+                positive_prediction = grader_result.score >= self.prediction_threshold
+                total_tp += int(positive_prediction and label == 1)
+                total_fp += int(positive_prediction and label == 0)
+                total_fn += int(not positive_prediction and label == 1)
+                continue
 
             # Extract predicted set from grader result
             predicted_set = set()
@@ -185,8 +200,10 @@ class F1ScoreAnalyzer(BaseValidationAnalyzer):
                     predicted_set = {str(grader_result.score)}
 
             # Convert label to set if it's not already
-            if not isinstance(label_set, (set, list, tuple)):
-                label_set = {label_set}
+            if not isinstance(label, (set, list, tuple)):
+                label_set = {label}
+            else:
+                label_set = label
 
             if not isinstance(label_set, set):
                 label_set = set(label_set)
