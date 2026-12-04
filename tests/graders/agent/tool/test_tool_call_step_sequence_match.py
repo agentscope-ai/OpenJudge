@@ -459,3 +459,54 @@ async def test_strict_steps_compare_parameters_as_key_value_pairs(predicted, ref
     )
 
     assert result.score == pytest.approx(expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "use_jaccard_similarity",
+    [False, True],
+    ids=["step-by-step", "jaccard"],
+)
+async def test_strict_unparseable_arguments_do_not_match_each_other(use_jaccard_similarity):
+    """Different malformed JSON arguments must not compare as equal empty
+    arguments in strict mode, whether scored step-by-step or with Jaccard."""
+    grader = ToolCallStepSequenceMatchGrader(strict_mode=True, use_jaccard_similarity=use_jaccard_similarity)
+
+    result = await grader.aevaluate(
+        messages=[{"role": "assistant", "tool_calls": [{"name": "lookup", "arguments": "{'query': 'alpha'}"}]}],
+        reference_tool_calls=[[{"name": "lookup", "arguments": '{"query": "beta"'}]],
+    )
+
+    assert result.score == 0.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "use_jaccard_similarity",
+    [False, True],
+    ids=["step-by-step", "jaccard"],
+)
+async def test_strict_identical_unparseable_arguments_still_match(use_jaccard_similarity):
+    """Identical raw malformed text still matches itself in strict mode."""
+    grader = ToolCallStepSequenceMatchGrader(strict_mode=True, use_jaccard_similarity=use_jaccard_similarity)
+
+    result = await grader.aevaluate(
+        messages=[{"role": "assistant", "tool_calls": [{"name": "lookup", "arguments": "{'query': 'alpha'}"}]}],
+        reference_tool_calls=[[{"name": "lookup", "arguments": "{'query': 'alpha'}"}]],
+    )
+
+    assert result.score == 1.0
+
+
+@pytest.mark.asyncio
+async def test_non_object_json_arguments_no_longer_break_step_matching():
+    """A JSON array as arguments used to break step matching (``list`` has no
+    ``.items``); it now compares as its raw text, so identical arrays match."""
+    grader = ToolCallStepSequenceMatchGrader(strict_mode=True, use_jaccard_similarity=False)
+
+    result = await grader.aevaluate(
+        messages=[{"role": "assistant", "tool_calls": [{"name": "lookup", "arguments": "[1, 2]"}]}],
+        reference_tool_calls=[[{"name": "lookup", "arguments": "[1, 2]"}]],
+    )
+
+    assert result.score == 1.0

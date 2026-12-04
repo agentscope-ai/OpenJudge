@@ -344,3 +344,48 @@ def test_tool_call_sequence_match_simple_grader_get_metadata():
     assert "description" in metadata
     assert "parameters" in metadata
     assert "score_range" in metadata
+
+
+@pytest.mark.asyncio
+async def test_unparseable_arguments_do_not_match_each_other():
+    """Different malformed JSON arguments must not compare equal in strict mode.
+
+    Both sides used to normalize to empty arguments, so any two calls with
+    different unparseable text matched exactly.
+    """
+    grader = ToolCallPrecisionRecallMatchGrader(metric_type="precision", match_arguments=True)
+
+    result = await grader.aevaluate(
+        tool_calls=[{"name": "search", "arguments": "{'query': 'alpha'}"}],
+        reference_tool_calls=[{"name": "search", "arguments": '{"query": "beta"'}],
+    )
+
+    assert result.score == 0.0
+
+
+@pytest.mark.asyncio
+async def test_identical_unparseable_arguments_still_match():
+    """Identical raw malformed text still matches itself in strict mode."""
+    grader = ToolCallPrecisionRecallMatchGrader(metric_type="precision", match_arguments=True)
+
+    result = await grader.aevaluate(
+        tool_calls=[{"name": "search", "arguments": "{'query': 'alpha'}"}],
+        reference_tool_calls=[{"name": "search", "arguments": "{'query': 'alpha'}"}],
+    )
+
+    assert result.score == 1.0
+    # the parse failure is visible in metadata instead of being silent
+    assert result.metadata["reference_tools"][0]["arguments"] == {"__unparseable_arguments__": "{'query': 'alpha'}"}
+
+
+@pytest.mark.asyncio
+async def test_unparseable_arguments_do_not_match_valid_json():
+    """An unparseable call does not match a valid-JSON call with the same tool."""
+    grader = ToolCallPrecisionRecallMatchGrader(metric_type="precision", match_arguments=True)
+
+    result = await grader.aevaluate(
+        tool_calls=[{"name": "search", "arguments": "{'query': 'alpha'}"}],
+        reference_tool_calls=[{"name": "search", "arguments": '{"query": "alpha"}'}],
+    )
+
+    assert result.score == 0.0
