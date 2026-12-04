@@ -372,7 +372,7 @@ Use `AutoArenaPipeline` to orchestrate the full evaluation, comparing all respon
     # Resume from checkpoint (automatic)
     python -m cookbooks.auto_arena --config config.yaml --save
 
-    # Start fresh (ignore checkpoint)
+    # Start fresh and judge all pairs again, even when the output directory is reused
     python -m cookbooks.auto_arena --config config.yaml --fresh --save
     ```
 

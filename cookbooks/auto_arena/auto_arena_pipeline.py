@@ -956,6 +956,9 @@ class AutoArenaPipeline:
         checkpoint = None
         if self._resume:
             checkpoint = self._checkpoint_mgr.load()
+        else:
+            # Comparison details are loaded separately and must not survive into a fresh run's checkpoint.
+            self._checkpoint_mgr.clear_comparison_details()
 
         # Auto-detect judge model change
         current_judge_model = self.config.judge_endpoint.model
