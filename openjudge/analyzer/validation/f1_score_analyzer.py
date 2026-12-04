@@ -16,7 +16,7 @@ from openjudge.analyzer.base_analyzer import AnalysisResult
 from openjudge.analyzer.validation.base_validation_analyzer import (
     BaseValidationAnalyzer,
 )
-from openjudge.graders.schema import GraderResult, GraderScore
+from openjudge.graders.schema import GraderError, GraderResult, GraderScore
 
 
 class F1ScoreAnalysisResult(AnalysisResult):
@@ -169,7 +169,7 @@ class F1ScoreAnalyzer(BaseValidationAnalyzer):
             if label is None:
                 continue
 
-            if not grader_result:
+            if not grader_result or isinstance(grader_result, GraderError):
                 continue
             valid_results += 1
 

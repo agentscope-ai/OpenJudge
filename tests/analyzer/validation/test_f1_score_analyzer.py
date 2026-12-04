@@ -78,6 +78,28 @@ class TestF1ScoreAnalyzer:
 
         assert result.f1_score == 1.0
 
+    def test_binary_timeout_is_excluded_from_f1_and_coverage_is_reported(self):
+        """A failed positive evaluation is not a false negative."""
+        dataset = [{"label": 1}, {"label": 1}]
+        grader_results = [
+            GraderScore(name="test", score=0.9, reason="positive"),
+            GraderError(name="test", reason="timeout", error="timeout"),
+        ]
+
+        result = F1ScoreAnalyzer().analyze(dataset, grader_results)
+        recall = RecallAnalyzer().analyze(dataset, grader_results)
+
+        assert result.precision == result.recall == result.f1_score == 1.0
+        assert result.recall == recall.recall
+        assert result.metadata["true_positives"] == 1
+        assert result.metadata["false_negatives"] == 0
+        assert result.metadata["total_samples"] == 2
+        assert result.metadata["valid_results"] == 1
+        assert result.metadata["error_results"] == 1
+        assert result.metadata["skipped_results"] == 0
+        assert result.metadata["coverage_rate"] == 0.5
+        assert "computed from 1 of 2 results" in result.metadata["explanation"]
+
     def test_explicit_predictions_keep_set_semantics_for_scalar_labels(self):
         """A supplied prediction set takes precedence over a scalar score."""
         dataset = [{"label": 1}, {"label": 0}]
@@ -201,13 +223,8 @@ class TestF1ScoreAnalyzer:
         with pytest.raises(ValueError, match="same length"):
             analyzer.analyze(dataset, grader_results)
 
-    def test_analyze_counts_failed_results_as_used(self):
-        """Test analyze method reports that a failed result entered the F1 calculation.
-
-        F1 treats a result without predictions as an empty prediction set, so a
-        GraderError is not excluded: it contributes false negatives and is
-        counted as used, while error_results still reports it.
-        """
+    def test_analyze_excludes_failed_set_results(self):
+        """Failed set evaluations do not become false negatives."""
         dataset = [
             {"label": {"a"}},
             {"label": {"b"}},
@@ -221,9 +238,11 @@ class TestF1ScoreAnalyzer:
         result = analyzer.analyze(dataset, grader_results)
 
         assert isinstance(result, F1ScoreAnalysisResult)
-        assert result.metadata["false_negatives"] == 1
+        assert result.f1_score == 1.0
+        assert result.metadata["false_negatives"] == 0
         assert result.metadata["total_samples"] == 2
-        assert result.metadata["valid_results"] == 2
+        assert result.metadata["valid_results"] == 1
         assert result.metadata["error_results"] == 1
         assert result.metadata["skipped_results"] == 0
-        assert "computed from" not in result.metadata["explanation"]
+        assert result.metadata["coverage_rate"] == 0.5
+        assert "computed from 1 of 2 results" in result.metadata["explanation"]
