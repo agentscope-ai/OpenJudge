@@ -15,6 +15,37 @@ from openjudge.graders.schema import GraderError, GraderResult, GraderScore
 class TestDistributionAnalyzer:
     """Test suite for DistributionAnalyzer."""
 
+    def test_skips_nonfinite_scores(self):
+        """Invalid numeric scores cannot break or pollute distribution statistics."""
+        results = [
+            GraderScore(name="test", score=2.0, reason="finite"),
+            GraderScore(name="test", score=4.0, reason="finite"),
+            GraderScore(name="test", score=float("nan"), reason="invalid"),
+            GraderScore(name="test", score=float("inf"), reason="invalid"),
+            GraderScore(name="test", score=float("-inf"), reason="invalid"),
+        ]
+
+        result = DistributionAnalyzer().analyze([], results)
+
+        assert result.mean == 3.0
+        assert result.median == 3.0
+        assert result.stdev == pytest.approx(2**0.5)
+        assert result.min_score == 2.0
+        assert result.max_score == 4.0
+        assert result.metadata["valid_results"] == 2
+        assert result.metadata["skipped_results"] == 3
+        assert result.metadata["coverage_rate"] == 0.4
+
+    def test_all_nonfinite_scores_report_no_coverage(self):
+        results = [GraderScore(name="test", score=value, reason="invalid") for value in (float("nan"), float("inf"))]
+
+        result = DistributionAnalyzer().analyze([], results)
+
+        assert result.mean == 0.0
+        assert result.metadata["valid_results"] == 0
+        assert result.metadata["skipped_results"] == 2
+        assert result.metadata["coverage_rate"] == 0.0
+
     def test_initialization(self):
         """Test successful initialization."""
         analyzer = DistributionAnalyzer()
