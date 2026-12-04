@@ -8,7 +8,7 @@ from openjudge.analyzer.statistical.distribution_analyzer import (
     DistributionAnalysisResult,
     DistributionAnalyzer,
 )
-from openjudge.graders.schema import GraderError, GraderScore
+from openjudge.graders.schema import GraderError, GraderResult, GraderScore
 
 
 @pytest.mark.unit
@@ -34,18 +34,16 @@ class TestDistributionAnalyzer:
         assert result.max_score == 0.0
         assert "explanation" in result.metadata
         assert result.metadata["explanation"] == "No grader results provided for distribution calculation"
+        assert result.metadata["total_samples"] == 0
+        assert result.metadata["coverage_rate"] == 0.0
 
     def test_analyze_no_valid_scores(self):
         """Test analyzing with invalid scores."""
         analyzer = DistributionAnalyzer()
 
-        # Create objects that don't have a score attribute
-        class MockResult:
-            pass
-
         grader_results = [
-            MockResult(),
-            MockResult(),
+            GraderError(name="judge", error="timeout"),
+            GraderResult(name="judge", reason="No numerical score"),
         ]
         result = analyzer.analyze([], grader_results)
 
@@ -57,7 +55,12 @@ class TestDistributionAnalyzer:
         assert result.min_score == 0.0
         assert result.max_score == 0.0
         assert "explanation" in result.metadata
-        assert result.metadata["explanation"] == "No valid scores found in grader results"
+        assert "No valid scores found in grader results" in result.metadata["explanation"]
+        assert result.metadata["total_samples"] == 2
+        assert result.metadata["valid_results"] == 0
+        assert result.metadata["error_results"] == 1
+        assert result.metadata["skipped_results"] == 1
+        assert result.metadata["coverage_rate"] == 0.0
 
     def test_analyze_single_score(self):
         """Test analyzing with a single score."""
