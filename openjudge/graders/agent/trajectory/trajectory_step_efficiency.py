@@ -7,6 +7,7 @@ the goal with a reasonable number of steps, avoiding unnecessary detours,
 redundant tool calls, and wasteful exploration.
 """
 
+import json
 from typing import Any, Dict, List, Optional
 
 from openjudge.evaluation_strategy.base_evaluation_strategy import (
@@ -124,15 +125,15 @@ class TrajectoryStepEfficiencyGrader(BaseGrader):
                     obs_redundant = True
 
             # Check action redundancy
-            import json
-
             function = action.get("function", {})
-            current_signature = function.get("name", "")
+            name = function.get("name", "")
+            args = function.get("arguments", "{}")
             try:
-                args = json.loads(function.get("arguments", "{}"))
-                current_signature += ": " + ",".join(f"{k}={v}" for k, v in sorted(args.items()))
-            except (json.JSONDecodeError, AttributeError):
-                pass
+                parsed_args = json.loads(args) if isinstance(args, str) else args
+                serialized_args = json.dumps(parsed_args, sort_keys=True, ensure_ascii=False, default=str)
+            except json.JSONDecodeError:
+                serialized_args = args
+            current_signature = (name, serialized_args)
 
             action_redundant = current_signature in previous_signatures
 
@@ -141,7 +142,7 @@ class TrajectoryStepEfficiencyGrader(BaseGrader):
                 redundant_details.append(
                     {
                         "step": i,
-                        "signature": current_signature,
+                        "signature": f"{name}: {serialized_args}",
                         "reason": "Both action and observation are redundant",
                     }
                 )

@@ -538,6 +538,183 @@ class TestTrajectoryStepEfficiencyGraderUnit:
 
         assert result.metadata["redundancy_threshold"] == 0.65
 
+    @pytest.mark.asyncio
+    async def test_accepts_dict_arguments(self):
+        """Test already-parsed dict arguments do not crash and match regardless of key order"""
+        grader = TrajectoryStepEfficiencyGrader()
+
+        def _make_messages(arguments_list):
+            messages = []
+            for idx, arguments in enumerate(arguments_list):
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": f"call_{idx}",
+                                "function": {"name": "search", "arguments": arguments},
+                                "type": "function",
+                            }
+                        ],
+                    }
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": f"call_{idx}",
+                        "name": "search",
+                        "content": "same observation text",
+                    }
+                )
+            return messages
+
+        repeated = await grader.aevaluate(
+            messages=_make_messages([{"query": "test", "top_k": 3}, {"top_k": 3, "query": "test"}]),
+        )
+        distinct = await grader.aevaluate(
+            messages=_make_messages([{"query": "test"}, {"query": "other"}]),
+        )
+
+        assert repeated.metadata["redundant_steps"] == 1
+        assert repeated.score == 0.5
+        assert distinct.metadata["redundant_steps"] == 0
+        assert distinct.score == 1.0
+
+    @pytest.mark.asyncio
+    async def test_ignores_nested_argument_key_order(self):
+        """Test nested dict arguments with different key orders produce the same action signature"""
+        grader = TrajectoryStepEfficiencyGrader()
+
+        messages = [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "function": {
+                            "name": "search",
+                            "arguments": '{"filter": {"lang": "en", "year": 2024}, "query": "test"}',
+                        },
+                        "type": "function",
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "name": "search", "content": "same result"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_2",
+                        "function": {
+                            "name": "search",
+                            "arguments": '{"query": "test", "filter": {"year": 2024, "lang": "en"}}',
+                        },
+                        "type": "function",
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_2", "name": "search", "content": "same result"},
+        ]
+
+        result = await grader.aevaluate(messages=messages)
+
+        assert result.metadata["redundant_steps"] == 1
+        assert result.score == 0.5
+
+    @pytest.mark.asyncio
+    async def test_preserves_unparsable_or_non_dict_arguments(self):
+        """Test distinct non-JSON or non-dict arguments are not collapsed to the bare tool name"""
+        grader = TrajectoryStepEfficiencyGrader()
+
+        messages = [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "function": {"name": "search", "arguments": "raw_query_a"},
+                        "type": "function",
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "name": "search", "content": "same result"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_2",
+                        "function": {"name": "search", "arguments": "raw_query_b"},
+                        "type": "function",
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_2", "name": "search", "content": "same result"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_3",
+                        "function": {"name": "search", "arguments": "[1]"},
+                        "type": "function",
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_3", "name": "search", "content": "same result"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_4",
+                        "function": {"name": "search", "arguments": "[2]"},
+                        "type": "function",
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_4", "name": "search", "content": "same result"},
+        ]
+
+        result = await grader.aevaluate(messages=messages)
+
+        assert result.metadata["redundant_steps"] == 0
+        assert result.score == 1.0
+
+    @pytest.mark.asyncio
+    async def test_distinguishes_arguments_containing_signature_delimiters(self):
+        """Distinct arguments stay productive even when tool observations match."""
+        grader = TrajectoryStepEfficiencyGrader()
+        messages = []
+        for index, args in enumerate(('{"a": "x,b=y"}', '{"a": "x", "b": "y"}')):
+            call_id = f"call_{index}"
+            messages.extend(
+                [
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": call_id,
+                                "function": {"name": "search", "arguments": args},
+                                "type": "function",
+                            }
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": call_id, "name": "search", "content": "same result"},
+                ]
+            )
+
+        result = await grader.aevaluate(messages=messages)
+
+        assert result.metadata["productive_steps"] == 2
+        assert result.metadata["redundant_steps"] == 0
+        assert result.score == 1.0
+
 
 # ==================== QUALITY TESTS ====================
 
