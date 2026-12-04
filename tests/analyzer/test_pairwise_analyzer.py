@@ -14,6 +14,24 @@ from openjudge.graders.schema import GraderError, GraderScore
 class TestPairwiseAnalyzer:
     """Test suite for PairwiseAnalyzer."""
 
+    def test_nonfinite_scores_do_not_become_wins(self):
+        """A non-finite score must not bias the ranking toward either side."""
+        dataset = [{"metadata": {"model_a": "a", "model_b": "b"}} for _ in range(4)]
+        grader_results = [
+            GraderScore(name="pairwise", score=1.0, reason="a wins"),
+            GraderScore(name="pairwise", score=float("nan"), reason="invalid"),
+            GraderScore(name="pairwise", score=float("inf"), reason="invalid"),
+            GraderScore(name="pairwise", score=float("-inf"), reason="invalid"),
+        ]
+
+        result = PairwiseAnalyzer(model_names=["a", "b"]).analyze(dataset, grader_results)
+
+        assert result.total_comparisons == 1
+        assert result.win_rates == {"a": 1.0, "b": 0.0}
+        assert result.metadata["valid_results"] == 1
+        assert result.metadata["skipped_results"] == 3
+        assert result.metadata["coverage_rate"] == 0.25
+
     def test_analyze_counts_only_valid_comparisons(self):
         """Test analyze method excludes failed comparisons from the total but reports them."""
         dataset = [

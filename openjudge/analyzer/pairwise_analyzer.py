@@ -10,6 +10,7 @@ Classes:
     PairwiseAnalyzer: Analyzer for pairwise comparison results
 """
 
+import math
 from typing import Any, Dict, List, Tuple
 
 from pydantic import Field
@@ -133,7 +134,7 @@ class PairwiseAnalyzer(BaseAnalyzer):
             model_a = metadata.get("model_a")
             model_b = metadata.get("model_b")
 
-            if not model_a or not model_b or not isinstance(result, GraderScore):
+            if not model_a or not model_b or not isinstance(result, GraderScore) or not math.isfinite(result.score):
                 continue
             valid_results += 1
 
