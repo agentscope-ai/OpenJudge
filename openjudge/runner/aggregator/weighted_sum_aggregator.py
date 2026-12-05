@@ -3,6 +3,7 @@
 Implementation of weighted sum aggregator for combining grader results.
 """
 
+import math
 from typing import Dict
 
 from openjudge.graders.schema import GraderError, GraderRank, GraderResult, GraderScore
@@ -38,9 +39,9 @@ class WeightedSumAggregator(BaseAggregator):
 
         Returns:
             Aggregated result as a GraderResult object. This is a GraderScore when at
-            least one grader returned a score, and a GraderError when none did (for
-            example, when every grader failed), so that such samples are not reported
-            as a score of 0.0.
+            least one grader returned a finite score, and a GraderError when none did
+            (for example, when every grader failed), so that such samples are not
+            reported as a score of 0.0. Non-finite scores are reported as errors.
         """
         if not grader_results:
             return GraderError(
@@ -65,6 +66,9 @@ class WeightedSumAggregator(BaseAggregator):
         for grader_name, result in grader_results.items():
             # Only process results of GraderScore type (skip errors, ranks, etc.)
             if isinstance(result, GraderScore):
+                if not math.isfinite(result.score):
+                    component_scores[grader_name] = {"error": "non-finite score"}
+                    continue
                 weight = weights.get(grader_name, 0.0)
                 weighted_sum += result.score * weight
                 total_weight += weight
