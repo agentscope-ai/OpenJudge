@@ -156,9 +156,7 @@ class ConsistencyAnalyzer(BaseAnalyzer):
 
             if (
                 isinstance(first_result, GraderScore)
-                and hasattr(first_result, "score")
                 and isinstance(second_result, GraderScore)
-                and hasattr(second_result, "score")
                 and math.isfinite(first_result.score)
                 and math.isfinite(second_result.score)
             ):
