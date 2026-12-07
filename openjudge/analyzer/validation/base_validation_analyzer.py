@@ -6,10 +6,13 @@ grader performance by comparing their results against ground truth data.
 """
 
 from abc import abstractmethod
+from decimal import Decimal
+from math import isfinite
+from numbers import Real
 from typing import Any, Dict, List
 
 from openjudge.analyzer.base_analyzer import AnalysisResult, BaseAnalyzer
-from openjudge.graders.schema import GraderResult
+from openjudge.graders.schema import GraderResult, GraderScore
 from openjudge.utils.mapping import get_value_by_path
 
 
@@ -40,6 +43,26 @@ class BaseValidationAnalyzer(BaseAnalyzer):
     """
 
     name: str = "Validation Analysis"
+
+    @staticmethod
+    def _valid_label(label: Any) -> bool:
+        """Treat non-finite scalar numeric labels as missing, preserving other label types."""
+        if label is None:
+            return False
+        if isinstance(label, Decimal):
+            return label.is_finite()
+        if not isinstance(label, Real):
+            return True
+        try:
+            return isfinite(label)
+        except OverflowError:
+            return True  # Arbitrarily large finite integers need not fit in a float.
+
+    @staticmethod
+    def _valid_score(result: GraderScore) -> bool:
+        """Only finite numerical scores can contribute to a score-based metric."""
+        score = getattr(result, "score", None)
+        return isinstance(score, Real) and isfinite(score)
 
     def _extract(self, sample: Dict[str, Any], label_path: str) -> Any:
         """Extract label from a data sample.
