@@ -7,6 +7,7 @@ from typing import Any, Awaitable, Callable, List
 
 from openjudge.evaluation_strategy.base_evaluation_strategy import (
     BaseEvaluationStrategy,
+    _finite_score,
 )
 from openjudge.graders.schema import GraderScore
 from openjudge.utils.concurrency import _gather_with_cleanup
@@ -117,7 +118,8 @@ class VotingEvaluationStrategy(BaseEvaluationStrategy):
 
         results = await _gather_with_cleanup(*coroutines)
 
-        values = [result.score for result in results if hasattr(result, "score")]
+        valid_results = [result for result in results if hasattr(result, "score") and _finite_score(result.score)]
+        values = [result.score for result in valid_results]
         if len(values) == 0:
             raise ValueError(
                 "VotingEvaluationStrategy only supports GraderScore. "
@@ -139,16 +141,19 @@ class VotingEvaluationStrategy(BaseEvaluationStrategy):
         most_common_value = self._resolve_tie(highest_freq_values, values)
 
         name = ""
-        for r in results:
+        for r in valid_results:
             if hasattr(r, "name"):
                 name = r.name
                 break
 
         # Return aggregated score along with tie-resolution metadata
+        reason = f"Vote from {self.num_votes} evaluations."
+        if len(values) != self.num_votes:
+            reason = f"Vote from {len(values)} valid evaluations out of {self.num_votes} total."
         return GraderScore(
             name=name,
             score=most_common_value,
-            reason=f"Vote from {self.num_votes} evaluations.",
+            reason=reason,
             metadata={
                 "original_results": results,
                 "max_frequency": max_frequency,
