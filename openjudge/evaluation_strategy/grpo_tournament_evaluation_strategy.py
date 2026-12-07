@@ -168,7 +168,7 @@ class GRPOTournamentEvaluationStrategy(BaseEvaluationStrategy):
                 GraderScore(
                     name="grpo_tournament",
                     score=net_win_rate,
-                    reason=f"Net win rate: {wins[idx]}W / {c - wins[idx]}L " f"out of {c} valid comparison(s).",
+                    reason=f"Net win rate: {wins[idx]}W / {c - wins[idx]}L out of {c} valid comparison(s).",
                     metadata={
                         "wins": wins[idx],
                         "losses": c - wins[idx],
