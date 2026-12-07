@@ -177,3 +177,29 @@ class TestWeightedSumAggregator:
 
         assert isinstance(aggregated_result, GraderScore)
         assert aggregated_result.score == pytest.approx(0.0)
+
+    @pytest.mark.parametrize("invalid", [float("nan"), float("inf"), float("-inf")])
+    @pytest.mark.parametrize("bad_weight", [0.5, 0.0])
+    def test_nonfinite_score_does_not_poison_weighted_result(self, invalid, bad_weight):
+        """Exclude invalid scores, including a zero-weight NaN, and keep the reason visible."""
+        aggregator = WeightedSumAggregator(name="test_agg", weights={"good": 0.5, "bad": bad_weight})
+        results = {
+            "good": GraderScore(name="good", score=0.8, reason="ok"),
+            "bad": GraderScore(name="bad", score=invalid, reason="invalid"),
+        }
+
+        result = aggregator(results)
+
+        assert isinstance(result, GraderScore)
+        assert result.score == pytest.approx(0.8)
+        assert "bad: ERROR" in result.reason
+
+    @pytest.mark.parametrize("invalid", [float("nan"), float("inf"), float("-inf")])
+    def test_only_nonfinite_scores_return_an_error(self, invalid):
+        """An invalid number is not a usable score when every grader fails."""
+        aggregator = WeightedSumAggregator(name="test_agg")
+        result = aggregator({"bad": GraderScore(name="bad", score=invalid, reason="invalid")})
+
+        assert isinstance(result, GraderError)
+        assert "bad" in result.error
+        assert "non-finite" in result.error
