@@ -5,6 +5,7 @@ This module provides an analyzer for computing the consistency of grader evaluat
 by comparing results from repeated runs of the same grader on identical inputs.
 """
 
+import math
 from typing import List, Optional
 
 import numpy as np
@@ -155,9 +156,9 @@ class ConsistencyAnalyzer(BaseAnalyzer):
 
             if (
                 isinstance(first_result, GraderScore)
-                and hasattr(first_result, "score")
                 and isinstance(second_result, GraderScore)
-                and hasattr(second_result, "score")
+                and math.isfinite(first_result.score)
+                and math.isfinite(second_result.score)
             ):
                 first_run_scores.append(first_result.score)
                 second_run_scores.append(second_result.score)

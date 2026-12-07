@@ -123,6 +123,38 @@ class TestConsistencyAnalyzer:
         assert result.metadata["coverage_rate"] == pytest.approx(0.6)
         assert "computed from 3 of 5 results (2 errors, 0 skipped)" in result.metadata["explanation"]
 
+    @pytest.mark.parametrize("bad_score", [float("nan"), float("inf"), float("-inf")])
+    @pytest.mark.parametrize("bad_run", ["first", "second"])
+    @pytest.mark.parametrize("legacy", [True, False])
+    def test_nonfinite_scores_exclude_the_entire_pair(self, bad_score, bad_run, legacy):
+        """Non-finite scores cannot contribute a pair or be mistaken for zero variance."""
+        scores = [GraderScore(name="test", score=value, reason="ok") for value in [0.0, 1.0, 2.0]]
+        invalid = GraderScore(name="test", score=bad_score, reason="invalid score")
+        error = GraderError(name="test", reason="timeout", error="timeout")
+        first = [scores[0], scores[1], invalid if bad_run == "first" else scores[2], error]
+        second = [scores[0], scores[1], invalid if bad_run == "second" else scores[2], scores[0]]
+
+        analyzer = ConsistencyAnalyzer()
+        result = analyzer.analyze(first, second) if legacy else analyzer.analyze([{}] * 4, first, second)
+
+        assert result.consistency == pytest.approx(1.0)
+        assert result.metadata["paired_evaluations"] == 2
+        assert result.metadata["valid_results"] == 2
+        assert result.metadata["error_results"] == 1
+        assert result.metadata["skipped_results"] == 1
+        assert result.metadata["coverage_rate"] == pytest.approx(0.5)
+
+    def test_only_nonfinite_pairs_do_not_report_perfect_consistency(self):
+        """Matching infinities are unusable scores, not two matching constant runs."""
+        invalid = GraderScore(name="test", score=float("inf"), reason="invalid score")
+
+        result = ConsistencyAnalyzer().analyze([invalid, invalid], [invalid, invalid])
+
+        assert result.consistency == 0.0
+        assert result.metadata["paired_evaluations"] == 0
+        assert result.metadata["skipped_results"] == 2
+        assert result.metadata["coverage_rate"] == 0.0
+
     @pytest.mark.parametrize("second_scores, expected", [([0.0, 1.0, 2.0], 1.0), ([2.0, 1.0, 0.0], -1.0)])
     def test_legacy_two_argument_call(self, second_scores, expected):
         """The documented two-result-list call agrees with the current API."""
