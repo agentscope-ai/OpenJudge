@@ -12,7 +12,7 @@ from loguru import logger
 from scipy.optimize import linear_sum_assignment
 
 from openjudge.evaluation_strategy import BaseEvaluationStrategy
-from openjudge.graders.agent.utils import parse_tool_arguments
+from openjudge.graders.agent.utils import is_unparseable_arguments, parse_tool_arguments
 from openjudge.graders.base_grader import (
     BaseGrader,
     GraderError,
@@ -147,24 +147,33 @@ class ToolCallStepSequenceMatchGrader(BaseGrader):
             step += 1
         return step_tools
 
-    def create_tool_elements(self, tool: Dict[str, Any]) -> Set[Tuple[str, str]]:
+    def create_tool_elements(self, tool: Dict[str, Any]) -> Set[Tuple[str, str, str]]:
         """
         Create elements for tool matching based on matching mode.
         Args:
             tool: Tool information dictionary
         Returns:
-            Set of (argument name, JSON-encoded value) pairs representing the tool.
-            Keeping each value paired with its key means swapped values do not
-            match. Encoding every value as JSON keeps types apart, as the
-            Jaccard mode does (the list ``[true]`` differs from the string
-            ``"[true]"``, and ``1`` from ``"1"``), and compares nested objects
-            independently of key order.
+            Set of (kind, name, value) triples describing the tool's
+            arguments: ``("argument", key, json-encoded value)`` for each
+            entry of a parsed argument object, or the single triple
+            ``("unparseable", "", raw text)`` when the arguments could not
+            be parsed. The leading kind keeps parse status out of the
+            argument object itself, so a valid user-supplied object can
+            never collide with unparseable arguments, while each value
+            still pairs with its key so swapped values do not match.
+            Encoding every value as JSON keeps types apart, as the Jaccard
+            mode does (the list ``[true]`` differs from the string
+            ``"[true]"``, and ``1`` from ``"1"``), and compares nested
+            objects independently of key order.
         """
         elements = set()
         params = tool.get("arguments", {})
+        if is_unparseable_arguments(params):
+            elements.add(("unparseable", "", str(params)))
+            return elements
         for key, value in params.items():
             encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
-            elements.add((str(key), encoded))
+            elements.add(("argument", str(key), encoded))
         return elements
 
     def calculate_param_similarity(

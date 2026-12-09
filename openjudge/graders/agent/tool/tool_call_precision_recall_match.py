@@ -102,6 +102,7 @@ class ToolCallPrecisionRecallMatchGrader(BaseGrader):
         raw_args = function.get("arguments", {})
 
         # Unparseable arguments only match identical raw text, never as empty
+        # (UnparseableArguments keeps the status in the type, not a dict key)
         arguments = parse_tool_arguments(raw_args)
 
         return {"name": name, "arguments": arguments}

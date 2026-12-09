@@ -499,6 +499,50 @@ async def test_strict_identical_unparseable_arguments_still_match(use_jaccard_si
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "use_jaccard_similarity",
+    [False, True],
+    ids=["step-by-step", "jaccard"],
+)
+async def test_strict_unparseable_arguments_do_not_match_marker_shaped_object(use_jaccard_similarity):
+    """Malformed text must not match a valid object with the marker's shape.
+
+    The parse status lives in the UnparseableArguments type, not in a key
+    inside the argument object, so a valid user-supplied object can never
+    collide with the representation of unparseable arguments, whether scored
+    step-by-step or with Jaccard (review follow-up).
+    """
+    grader = ToolCallStepSequenceMatchGrader(strict_mode=True, use_jaccard_similarity=use_jaccard_similarity)
+
+    result = await grader.aevaluate(
+        messages=[{"role": "assistant", "tool_calls": [{"name": "lookup", "arguments": "not JSON"}]}],
+        reference_tool_calls=[[{"name": "lookup", "arguments": {"__unparseable_arguments__": "not JSON"}}]],
+    )
+
+    assert result.score == 0.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "use_jaccard_similarity",
+    [False, True],
+    ids=["step-by-step", "jaccard"],
+)
+async def test_strict_identical_marker_shaped_objects_still_match(use_jaccard_similarity):
+    """Two identical valid marker-shaped objects still match each other."""
+    grader = ToolCallStepSequenceMatchGrader(strict_mode=True, use_jaccard_similarity=use_jaccard_similarity)
+
+    result = await grader.aevaluate(
+        messages=[
+            {"role": "assistant", "tool_calls": [{"name": "lookup", "arguments": {"__unparseable_arguments__": "not JSON"}}]},
+        ],
+        reference_tool_calls=[[{"name": "lookup", "arguments": {"__unparseable_arguments__": "not JSON"}}]],
+    )
+
+    assert result.score == 1.0
+
+
+@pytest.mark.asyncio
 async def test_non_object_json_arguments_no_longer_break_step_matching():
     """A JSON array as arguments used to break step matching (``list`` has no
     ``.items``); it now compares as its raw text, so identical arrays match."""
