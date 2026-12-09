@@ -8,6 +8,7 @@ import json
 from enum import Enum
 from typing import Any, Dict, List
 
+from openjudge.graders.agent.utils import parse_tool_arguments
 from openjudge.graders.base_grader import (
     BaseGrader,
     GraderError,
@@ -100,14 +101,9 @@ class ToolCallPrecisionRecallMatchGrader(BaseGrader):
         name = function.get("name", "")
         raw_args = function.get("arguments", {})
 
-        # Parse arguments if they are a JSON string
-        if isinstance(raw_args, dict):
-            arguments = raw_args
-        else:
-            try:
-                arguments = json.loads(raw_args)
-            except json.JSONDecodeError:
-                arguments = {}
+        # Unparseable arguments only match identical raw text, never as empty
+        # (UnparseableArguments keeps the status in the type, not a dict key)
+        arguments = parse_tool_arguments(raw_args)
 
         return {"name": name, "arguments": arguments}
 

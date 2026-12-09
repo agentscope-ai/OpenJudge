@@ -4,7 +4,8 @@ Agent Action Utilities
 This module provides utility functions for analyzing agent action behaviors,
 including action-observation pair extraction and similarity calculations.
 """
-from typing import Any, Dict, List, Optional, Tuple
+import json
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from loguru import logger
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -175,9 +176,61 @@ def format_history(history: Optional[list] = None, include_tags: bool = True) ->
     return "\n".join(lines)
 
 
+class UnparseableArguments(str):
+    """Raw text of tool call arguments that could not be parsed into a dict.
+
+    Carrying the parse failure in a distinct type — instead of reserving a
+    marker key inside a dict — keeps the status separate from the argument
+    object itself, so a valid user-supplied object can never collide with
+    the representation of unparseable arguments (a str never equals a dict,
+    and ``json.dumps`` serializes them with different first characters).
+    Two unparseable values match only when their raw text is identical; an
+    unparseable value never matches a parsed object.
+    """
+
+
+def is_unparseable_arguments(value: Any) -> bool:
+    """Return whether ``value`` is an :class:`UnparseableArguments` instance."""
+    return isinstance(value, UnparseableArguments)
+
+
+def parse_tool_arguments(raw_arguments: Any) -> Union[Dict[str, Any], UnparseableArguments]:
+    """
+    Parse a tool call's ``arguments`` field into a dict.
+
+    Dicts pass through; JSON strings are decoded. Anything else — text that is
+    not valid JSON, valid JSON that is not an object, or a non-string value —
+    is wrapped in :class:`UnparseableArguments` carrying the raw text, so two
+    calls with different malformed arguments compare as different instead of
+    silently matching as empty arguments, while identical raw text still
+    matches. The distinct type also keeps the parse failure visible to
+    callers (``is_unparseable_arguments``) without reserving any key inside
+    the argument object.
+
+    Args:
+        raw_arguments: The ``arguments`` value of a tool call.
+
+    Returns:
+        A dict of arguments, or the raw text wrapped in
+        :class:`UnparseableArguments` when it cannot be parsed.
+    """
+    if isinstance(raw_arguments, dict):
+        return raw_arguments
+    try:
+        parsed = json.loads(raw_arguments)
+    except (TypeError, ValueError):
+        parsed = None
+    if isinstance(parsed, dict):
+        return parsed
+    return UnparseableArguments(str(raw_arguments))
+
+
 __all__ = [
+    "UnparseableArguments",
     "extract_action_observation_pairs",
     "calculate_text_similarity",
     "calculate_semantic_similarity",
     "format_history",
+    "is_unparseable_arguments",
+    "parse_tool_arguments",
 ]

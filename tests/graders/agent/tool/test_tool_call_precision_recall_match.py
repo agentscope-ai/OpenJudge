@@ -344,3 +344,84 @@ def test_tool_call_sequence_match_simple_grader_get_metadata():
     assert "description" in metadata
     assert "parameters" in metadata
     assert "score_range" in metadata
+
+
+@pytest.mark.asyncio
+async def test_unparseable_arguments_do_not_match_each_other():
+    """Different malformed JSON arguments must not compare equal in strict mode.
+
+    Both sides used to normalize to empty arguments, so any two calls with
+    different unparseable text matched exactly.
+    """
+    grader = ToolCallPrecisionRecallMatchGrader(metric_type="precision", match_arguments=True)
+
+    result = await grader.aevaluate(
+        tool_calls=[{"name": "search", "arguments": "{'query': 'alpha'}"}],
+        reference_tool_calls=[{"name": "search", "arguments": '{"query": "beta"'}],
+    )
+
+    assert result.score == 0.0
+
+
+@pytest.mark.asyncio
+async def test_identical_unparseable_arguments_still_match():
+    """Identical raw malformed text still matches itself in strict mode."""
+    grader = ToolCallPrecisionRecallMatchGrader(metric_type="precision", match_arguments=True)
+
+    result = await grader.aevaluate(
+        tool_calls=[{"name": "search", "arguments": "{'query': 'alpha'}"}],
+        reference_tool_calls=[{"name": "search", "arguments": "{'query': 'alpha'}"}],
+    )
+
+    assert result.score == 1.0
+    # the parse failure is visible in metadata instead of being silent
+    assert result.metadata["reference_tools"][0]["arguments"] == "{'query': 'alpha'}"
+
+
+@pytest.mark.asyncio
+async def test_unparseable_arguments_do_not_match_valid_json():
+    """An unparseable call does not match a valid-JSON call with the same tool."""
+    grader = ToolCallPrecisionRecallMatchGrader(metric_type="precision", match_arguments=True)
+
+    result = await grader.aevaluate(
+        tool_calls=[{"name": "search", "arguments": "{'query': 'alpha'}"}],
+        reference_tool_calls=[{"name": "search", "arguments": '{"query": "alpha"}'}],
+    )
+
+    assert result.score == 0.0
+
+
+@pytest.mark.asyncio
+async def test_unparseable_arguments_do_not_match_marker_shaped_object():
+    """Malformed text must not match a valid object with the marker's shape.
+
+    The parse status lives in the UnparseableArguments type, not in a key
+    inside the argument object, so a valid user-supplied object can never
+    collide with the representation of unparseable arguments (review
+    follow-up).
+    """
+    grader = ToolCallPrecisionRecallMatchGrader(metric_type="precision", match_arguments=True)
+
+    result = await grader.aevaluate(
+        tool_calls=[{"name": "search", "arguments": "not JSON"}],
+        reference_tool_calls=[
+            {"name": "search", "arguments": {"__unparseable_arguments__": "not JSON"}},
+        ],
+    )
+
+    assert result.score == 0.0
+
+
+@pytest.mark.asyncio
+async def test_identical_marker_shaped_objects_still_match():
+    """Two identical valid marker-shaped objects still match each other."""
+    grader = ToolCallPrecisionRecallMatchGrader(metric_type="precision", match_arguments=True)
+
+    result = await grader.aevaluate(
+        tool_calls=[{"name": "search", "arguments": {"__unparseable_arguments__": "not JSON"}}],
+        reference_tool_calls=[
+            {"name": "search", "arguments": {"__unparseable_arguments__": "not JSON"}},
+        ],
+    )
+
+    assert result.score == 1.0
