@@ -534,7 +534,10 @@ async def test_strict_identical_marker_shaped_objects_still_match(use_jaccard_si
 
     result = await grader.aevaluate(
         messages=[
-            {"role": "assistant", "tool_calls": [{"name": "lookup", "arguments": {"__unparseable_arguments__": "not JSON"}}]},
+            {
+                "role": "assistant",
+                "tool_calls": [{"name": "lookup", "arguments": {"__unparseable_arguments__": "not JSON"}}],
+            },
         ],
         reference_tool_calls=[[{"name": "lookup", "arguments": {"__unparseable_arguments__": "not JSON"}}]],
     )
