@@ -6,6 +6,7 @@ from typing import Any, Awaitable, Callable, List
 
 from openjudge.evaluation_strategy.base_evaluation_strategy import (
     BaseEvaluationStrategy,
+    _finite_score,
 )
 from openjudge.graders.schema import GraderScore
 from openjudge.utils.concurrency import _gather_with_cleanup
@@ -66,7 +67,7 @@ class AverageEvaluationStrategy(BaseEvaluationStrategy):
             raise ValueError("No results returned from evaluation function.")
 
         # Filter valid results and determine result type
-        valid_score_results = [r for r in results if isinstance(r, GraderScore)]
+        valid_score_results = [r for r in results if isinstance(r, GraderScore) and _finite_score(r.score)]
 
         # Process GraderScore results
         if valid_score_results:
