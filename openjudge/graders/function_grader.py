@@ -18,12 +18,67 @@ Classes:
 
 import asyncio
 import inspect
+import threading
 from functools import partial
 from typing import Any, Callable
 
 from openjudge.evaluation_strategy import BaseEvaluationStrategy
 from openjudge.graders.base_grader import BaseGrader
 from openjudge.graders.schema import GraderMode, GraderRank, GraderScore
+
+
+def _discard_unclaimed_result(result: Any) -> None:
+    """Clean up a coroutine or future returned after its caller was cancelled."""
+    if inspect.iscoroutine(result):
+        if inspect.getcoroutinestate(result) == inspect.CORO_CREATED:
+            result.close()
+    elif inspect.isgenerator(result) and inspect.isawaitable(result):
+        if inspect.getgeneratorstate(result) == inspect.GEN_CREATED:
+            result.close()
+    elif isinstance(result, asyncio.Future):
+
+        def cancel_or_consume() -> None:
+            if not result.done():
+                result.cancel()
+            elif not result.cancelled():
+                result.exception()
+
+        try:
+            result.get_loop().call_soon_threadsafe(cancel_or_consume)
+        except RuntimeError:
+            # Its loop is already closed and cannot run the future's callbacks.
+            pass
+
+
+async def _call_sync_function(func: Callable, kwargs: dict[str, Any]) -> Any:
+    """Run a synchronous callable and dispose of a result abandoned by cancellation."""
+    loop = asyncio.get_running_loop()
+    lock = threading.Lock()
+    results: list[Any] = []
+    abandoned = False
+
+    def invoke() -> None:
+        result = func(**kwargs)
+        with lock:
+            if not abandoned:
+                results.append(result)
+                return
+        # The loop may already be closed when the worker finally returns.
+        _discard_unclaimed_result(result)
+
+    worker = loop.run_in_executor(None, invoke)
+    try:
+        await worker
+    except asyncio.CancelledError:
+        with lock:
+            abandoned = True
+            unclaimed = results.pop() if results else None
+        if unclaimed is not None:
+            _discard_unclaimed_result(unclaimed)
+
+        raise
+    with lock:
+        return results.pop()
 
 
 class FunctionGrader(BaseGrader):
@@ -157,9 +212,7 @@ class FunctionGrader(BaseGrader):
         if asyncio.iscoroutinefunction(self.func):
             result = await self.func(**kwargs)
         else:
-            loop = asyncio.get_event_loop()
-            # Fix: Pass kwargs as a single dictionary argument to the function
-            result = await loop.run_in_executor(None, lambda: self.func(**kwargs))
+            result = await _call_sync_function(self.func, kwargs)
 
         if inspect.isawaitable(result):
             result = await result
