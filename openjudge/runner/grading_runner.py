@@ -12,6 +12,7 @@ Classes:
 
 import copy
 from contextlib import nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Coroutine, Dict, List, Tuple, Union
 
@@ -31,6 +32,8 @@ from openjudge.runner.resource_executor.semaphore_resource_executor import (
 from openjudge.utils.concurrency import _gather_with_cleanup
 from openjudge.utils.mapping import parse_data_with_mapper
 from openjudge.utils.timer import TimingCollector
+
+_BATCH_PROGRESS_RUNNERS: ContextVar[tuple[Any, ...]] = ContextVar("batch_progress_runners", default=())
 
 
 async def _gather_grading_tasks(
@@ -217,6 +220,15 @@ class GradingRunner(BaseRunner):
             self.aggregators = [aggregators]
         else:
             self.aggregators = aggregators
+
+    @property
+    def show_progress(self) -> bool:
+        """Whether progress is enabled in the current run's context."""
+        return self._show_progress and not any(runner is self for runner in _BATCH_PROGRESS_RUNNERS.get())
+
+    @show_progress.setter
+    def show_progress(self, enabled: bool) -> None:
+        self._show_progress = enabled
 
     @classmethod
     async def _arun(
@@ -550,21 +562,19 @@ class GradingRunner(BaseRunner):
         )
 
         with timing_context:
-            # Temporarily disable show_progress for individual arun calls to avoid progress bar conflicts
-            original_show_progress = self.show_progress
-            self.show_progress = False
+            # Suppress inner bars only in this batch's task context, not on the shared runner.
+            enclosing = _BATCH_PROGRESS_RUNNERS.get()
+            show_progress = self.show_progress
+            token = _BATCH_PROGRESS_RUNNERS.set((*enclosing, self))
 
             try:
                 # Create tasks for each dataset
                 tasks = [self.arun(dataset, *args, **kwargs) for dataset in datasets]
 
                 # Execute all dataset tasks concurrently with progress bar
-                all_results = await _gather_grading_tasks(
-                    tasks, original_show_progress, f"Evaluating {len(tasks)} datasets"
-                )
+                all_results = await _gather_grading_tasks(tasks, show_progress, f"Evaluating {len(tasks)} datasets")
 
                 # Return results as a list
                 return list(all_results)
             finally:
-                # Restore original show_progress setting
-                self.show_progress = original_show_progress
+                _BATCH_PROGRESS_RUNNERS.reset(token)
