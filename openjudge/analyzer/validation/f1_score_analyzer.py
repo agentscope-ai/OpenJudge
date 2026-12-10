@@ -166,11 +166,14 @@ class F1ScoreAnalyzer(BaseValidationAnalyzer):
         # Iterate over each sample and compare grader results with label values
         for sample, grader_result in zip(dataset, grader_results):
             label = self._extract(sample, label_path)
-            if label is None:
+            if not self._valid_label(label):
                 continue
 
             if not grader_result or isinstance(grader_result, GraderError):
                 continue
+            if isinstance(grader_result, GraderScore) and "predictions" not in grader_result.metadata:
+                if not self._valid_score(grader_result):
+                    continue
             valid_results += 1
 
             # Match PrecisionAnalyzer and RecallAnalyzer for scalar binary labels.
