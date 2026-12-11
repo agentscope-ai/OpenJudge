@@ -93,6 +93,7 @@ class PairwiseAnalyzer(BaseAnalyzer):
 
         This method processes the grader results from pairwise comparisons,
         counting wins for each model and computing win rates and rankings.
+        Only comparisons between two distinct configured models enter the counts.
 
         The score interpretation:
         - score >= 0.5: model_a wins
@@ -134,7 +135,11 @@ class PairwiseAnalyzer(BaseAnalyzer):
             model_a = metadata.get("model_a")
             model_b = metadata.get("model_b")
 
-            if not model_a or not model_b or not isinstance(result, GraderScore) or not math.isfinite(result.score):
+            if not isinstance(model_a, str) or not isinstance(model_b, str) or not model_a or not model_b:
+                continue
+            if model_b not in comparison_counts.get(model_a, {}):
+                continue
+            if not isinstance(result, GraderScore) or not math.isfinite(result.score):
                 continue
             valid_results += 1
 

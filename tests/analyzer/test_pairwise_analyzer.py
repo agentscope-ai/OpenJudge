@@ -58,6 +58,26 @@ class TestPairwiseAnalyzer:
         assert "Analyzed 2 pairwise comparisons" in result.metadata["explanation"]
         assert "computed from 2 of 3 results" in result.metadata["explanation"]
 
+    @pytest.mark.parametrize("models", [("retired", "b"), ("a", "retired"), ("a", "a")])
+    def test_analyze_skips_unconfigured_and_self_comparisons(self, models):
+        """Count only comparisons between different configured models."""
+        model_a, model_b = models
+        dataset = [
+            {"metadata": {"model_a": "a", "model_b": "b"}},
+            {"metadata": {"model_a": model_a, "model_b": model_b}},
+        ]
+        grader_results = [
+            GraderScore(name="pairwise", score=1.0, reason="a wins"),
+            GraderScore(name="pairwise", score=0.0, reason="second wins"),
+        ]
+
+        result = PairwiseAnalyzer(model_names=["a", "b"]).analyze(dataset, grader_results)
+
+        assert result.total_comparisons == 1
+        assert result.win_rates == {"a": 1.0, "b": 0.0}
+        assert result.metadata["skipped_results"] == 1
+        assert result.metadata["coverage_rate"] == 0.5
+
     def test_analyze_length_mismatch_raises(self):
         """Test analyze method rejects a results list that does not match the dataset length."""
         dataset = [
