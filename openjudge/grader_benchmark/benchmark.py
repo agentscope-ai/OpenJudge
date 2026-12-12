@@ -150,7 +150,7 @@ class GraderBenchmark:
             Dict of kwargs for the grader's aevaluate(), or None if inapplicable.
         """
         input_data = sample.get("input", {})
-        response_data = sample.get(side, {})
+        response_data = sample.get(side)
         if response_data is None:
             return None
 
