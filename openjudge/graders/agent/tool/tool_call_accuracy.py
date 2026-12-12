@@ -244,10 +244,7 @@ class ToolCallAccuracyGrader(LLMGrader):
             strategy=strategy,
         )
 
-        # Pattern to match tool calls in JSON format
-        self._tool_call_pattern = re.compile(
-            r'\{\s*"name"\s*:\s*"[^"]*"\s*,\s*"arguments"\s*:\s*\{.*?\}\s*\}', flags=re.DOTALL
-        )
+        self._tool_call_pattern = re.compile(r'\{\s*"(?:name|arguments)"\s*:')
 
     def _parse_tools_from_response(
         self,
@@ -262,15 +259,19 @@ class ToolCallAccuracyGrader(LLMGrader):
             List of parsed tool calls.
         """
         tool_calls = []
-        matches = self._tool_call_pattern.findall(response)
-
-        for match in matches:
-            try:
-                tool_call = json.loads(match)
-                tool_calls.append(tool_call)
-            except json.JSONDecodeError:
-                # Skip invalid JSON
+        decoder = json.JSONDecoder()
+        previous_end = 0
+        for match in self._tool_call_pattern.finditer(response):
+            if match.start() < previous_end:
                 continue
+            try:
+                tool_call, end = decoder.raw_decode(response, match.start())
+            except json.JSONDecodeError:
+                continue
+            if isinstance(tool_call.get("name"), str) and isinstance(tool_call.get("arguments"), dict):
+                tool_calls.append(tool_call)
+                # The argument object can contain keys named name and arguments.
+                previous_end = end
 
         return tool_calls
 

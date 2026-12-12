@@ -25,6 +25,7 @@ Example:
     ```
 """
 
+import json
 import os
 from unittest.mock import AsyncMock, patch
 
@@ -56,6 +57,32 @@ class TestToolCallAccuracyGraderUnit:
         )
         assert grader.name == "tool_call_accuracy"
         assert grader.model == mock_model
+
+    @pytest.mark.asyncio
+    async def test_response_calls_reach_judge_with_nested_arguments(self):
+        """JSON key order and nested argument objects do not hide tool calls."""
+        calls = [
+            {"name": "search", "arguments": {"filter": {"name": "category", "arguments": {"value": "books"}}}},
+            {"arguments": {"query": "recent releases"}, "name": "search"},
+            {"name": "lookup", "arguments": {"id": 42}},
+        ]
+        response = '{"name": "malformed", "arguments": ]}\n' + "\n".join(json.dumps(call) for call in calls)
+        model = AsyncMock()
+        model.achat.return_value.parsed = {"score": 4, "reason": "Parsed the calls"}
+        grader = ToolCallAccuracyGrader(model=model)
+
+        result = await grader.aevaluate(
+            query="Find recent books and look up item 42",
+            tool_definitions=[{"name": "search"}, {"name": "lookup"}],
+            response=response,
+        )
+
+        assert result.score == 4.0
+        model.achat.assert_awaited_once()
+        messages = model.achat.await_args.kwargs["messages"]
+        prompt = "\n".join(message["content"] for message in messages)
+        calls_json = prompt.split("<Tool Calls>\n", 1)[1].split("\n</Tool Calls>", 1)[0]
+        assert json.loads(calls_json) == calls
 
     @pytest.mark.asyncio
     async def test_successful_evaluation_accurate_call(self):
