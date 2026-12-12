@@ -399,7 +399,7 @@ class GraderBenchmark:
         if self.eval_mode == "pairwise":
             result = await self.evaluate_pairwise(grader, dataset, verbose)
         else:
-            result = await self.evaluate_pointwise(grader, dataset, verbose)
+            result = await self.evaluate_pointwise(grader, dataset, verbose=verbose)
 
         result.model_name = model_name
 
