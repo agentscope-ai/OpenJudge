@@ -12,6 +12,7 @@ import pytest
 from openjudge.graders.agent.tool.tool_call_step_sequence_match import (
     ToolCallStepSequenceMatchGrader,
 )
+from openjudge.graders.base_grader import GraderScore
 
 
 def test_tool_call_sequence_match_grader_creation():
@@ -317,6 +318,31 @@ async def test_tool_call_sequence_match_grader_recall_vs_precision():
 
     assert recall_result.score == 1.0
     assert precision_result.score == 0.5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("predicted_names", "reference_names", "expected"),
+    [
+        (["search", "summarize"], ["search"], 0.5),
+        (["search"], ["search", "summarize"], 1.0),
+    ],
+)
+async def test_loose_step_precision_averages_predicted_steps(predicted_names, reference_names, expected):
+    """Extra predicted steps reduce precision and unattempted steps only affect recall."""
+    grader = ToolCallStepSequenceMatchGrader(
+        strict_mode=False,
+        use_jaccard_similarity=False,
+        metric_type="precision",
+    )
+
+    result = await grader.aevaluate(
+        messages=[{"role": "assistant", "tool_calls": [{"name": name}]} for name in predicted_names],
+        reference_tool_calls=[[{"name": name}] for name in reference_names],
+    )
+
+    assert isinstance(result, GraderScore)
+    assert result.score == expected
 
 
 @pytest.mark.asyncio
