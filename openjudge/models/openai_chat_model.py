@@ -402,7 +402,7 @@ class OpenAIChatModel(BaseChatModel):
                         last_chunk = chunk
         except Exception as e:
             logger.warning(f"Error during streaming: {e}")
-            # Even if streaming has issues, we try to yield a final response with accumulated content
+            raise
 
         # Process final chunk with accumulated content and parsed data
         if last_chunk:
@@ -442,3 +442,5 @@ class OpenAIChatModel(BaseChatModel):
                         )
 
                 yield final_response
+        else:
+            raise ValueError("No choices found in the streamed response.")
