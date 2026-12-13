@@ -5,6 +5,7 @@ This module provides a grader for detecting and penalizing similar/repetitive
 actions in action sequences.
 """
 import json
+from collections import defaultdict, deque
 from typing import Any, Dict, List
 
 from openjudge.graders.agent.utils import (
@@ -19,6 +20,26 @@ def _signature_value(value: Any) -> Any:
     if isinstance(value, (dict, list)):
         return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
     return value
+
+
+def _identical_word_set_pairs(signatures: List[str]) -> List[tuple[str, str, float]]:
+    """Return the pairs whose word-set similarity is 1, in trace order."""
+    word_sets = [frozenset((signature or "").lower().split()) for signature in signatures]
+    positions: dict[frozenset[str], deque[int]] = defaultdict(deque)
+    for index, words in enumerate(word_sets):
+        if words:
+            positions[words].append(index)
+
+    # Empty word sets score zero in calculate_text_similarity. For the rest,
+    # emit later positions in the same order as the pairwise loop.
+    pairs = []
+    for signature, words in zip(signatures, word_sets):
+        if not words:
+            continue
+        group = positions[words]
+        group.popleft()
+        pairs.extend((signature, signatures[index], 1.0) for index in group)
+    return pairs
 
 
 class ActionLoopDetectionGrader(BaseGrader):
@@ -96,29 +117,23 @@ class ActionLoopDetectionGrader(BaseGrader):
                 signature += ": " + str(raw_args)
             action_signatures.append(signature)
         n = len(action_signatures)
-        if n < 2:
-            # No comparisons possible, return full score
-            loop_score = 1.0
-            similar_pair_count = 0
-            total_pair_count = 0
-            similar_pairs = []
+        total_pair_count = n * (n - 1) // 2
+        if total_pair_count and self.similarity_threshold == 1.0:
+            similar_pairs = _identical_word_set_pairs(action_signatures)
         else:
-            similar_pair_count = 0
-            total_pair_count = 0
             similar_pairs = []
             for i in range(n):
                 for j in range(i + 1, n):
-                    total_pair_count += 1
                     similarity = calculate_text_similarity(
                         action_signatures[i],
                         action_signatures[j],
                     )
                     if similarity >= self.similarity_threshold:
-                        similar_pair_count += 1
                         similar_pairs.append(
                             (action_signatures[i], action_signatures[j], similarity),
                         )
-            loop_score = 1.0 - (similar_pair_count / total_pair_count) if total_pair_count > 0 else 1.0
+        similar_pair_count = len(similar_pairs)
+        loop_score = 1.0 - (similar_pair_count / total_pair_count) if total_pair_count else 1.0
         return GraderScore(
             name=self.name,
             score=loop_score,
