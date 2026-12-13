@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Regression coverage for the final response when calls span several chunks."""
 
+import sys
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -27,15 +29,9 @@ async def test_streaming_response_retains_interleaved_tool_calls(monkeypatch, pr
         {},
     ]
 
-    if provider == "litellm":
-        litellm = pytest.importorskip("litellm")
-        chunk_type = litellm.ModelResponseStream
-    else:
-        chunk_type = ChatCompletionChunk
-
     async def response():
         for delta in deltas:
-            yield chunk_type(
+            yield ChatCompletionChunk(
                 id="test",
                 object="chat.completion.chunk",
                 created=1,
@@ -49,7 +45,8 @@ async def test_streaming_response_retains_interleaved_tool_calls(monkeypatch, pr
         monkeypatch.setattr("openjudge.models.openai_chat_model.AsyncOpenAI", lambda **_: client)
         model = OpenAIChatModel(model="test-model", api_key="test-key", stream=True)
     else:
-        monkeypatch.setattr(litellm, "acompletion", AsyncMock(return_value=response()))
+        lite_client = SimpleNamespace(acompletion=AsyncMock(return_value=response()))
+        monkeypatch.setitem(sys.modules, "litellm", lite_client)
         model = LiteLLMChatModel(model="openai/test-model", api_key="test-key", stream=True)
 
     observed = []
