@@ -48,6 +48,21 @@ def _format_audio_data_for_qwen_omni(messages: list[dict | ChatMessage]) -> list
     return format_data
 
 
+def _merge_tool_call_deltas(calls: dict[int, dict[str, Any]], deltas: list[dict[str, Any]]) -> None:
+    """Join streamed function names and arguments by tool call index."""
+    for position, delta in enumerate(deltas):
+        index = delta.get("index")
+        call = calls.setdefault(
+            position if index is None else index,
+            {"type": "function", "function": {"name": "", "arguments": ""}},
+        )
+        if delta.get("id"):
+            call["id"] = delta["id"]
+        function = delta.get("function") or {}
+        for field in ("name", "arguments"):
+            call["function"][field] += function.get(field) or ""
+
+
 class OpenAIChatModel(BaseChatModel):
     """The OpenAI chat model class, following AgentScope implementation."""
 
@@ -361,6 +376,7 @@ class OpenAIChatModel(BaseChatModel):
             ChatResponse: Each chunk as ChatResponse object
         """
         full_content = ""
+        tool_calls: dict[int, dict[str, Any]] = {}
         last_chunk = None
         role = "assistant"  # Default role for responses
 
@@ -396,6 +412,7 @@ class OpenAIChatModel(BaseChatModel):
 
                         # Create ChatResponse from chunk with proper role
                         chunk_data = delta.model_dump()
+                        _merge_tool_call_deltas(tool_calls, chunk_data.get("tool_calls") or [])
                         chunk_data["role"] = role  # Ensure role is always set
                         chunk_response = ChatResponse(**chunk_data)
                         yield chunk_response
@@ -410,11 +427,12 @@ class OpenAIChatModel(BaseChatModel):
             final_choice = last_chunk.choices[0] if last_chunk.choices else None
             delta = getattr(final_choice, "delta", None) if final_choice else None
             if delta:
-                # Update with full content
-                delta.content = full_content
-                delta.role = role
-
-                final_response = ChatResponse(**delta.model_dump())
+                final_data = delta.model_dump()
+                final_data["content"] = full_content
+                final_data["role"] = role
+                if tool_calls:
+                    final_data["tool_calls"] = [tool_calls[index] for index in sorted(tool_calls)]
+                final_response = ChatResponse(**final_data)
 
                 # Parse structured output if needed
                 if structured_model:
