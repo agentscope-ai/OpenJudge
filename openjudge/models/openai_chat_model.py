@@ -254,6 +254,9 @@ class OpenAIChatModel(BaseChatModel):
             if not stream:
                 kwargs.pop("stream", None)
                 response = await self.client.chat.completions.parse(**kwargs)
+            elif isinstance(structured_model, type) and issubclass(structured_model, BaseModel):
+                kwargs.pop("stream", None)
+                return self._handle_structured_stream(kwargs, structured_model, callback)
             else:
                 response = await self.client.chat.completions.create(**kwargs)
         else:
@@ -264,6 +267,17 @@ class OpenAIChatModel(BaseChatModel):
 
         # Non-streaming response
         return self._handle_non_streaming_response(response, structured_model, callback)
+
+    async def _handle_structured_stream(
+        self,
+        request: Dict[str, Any],
+        structured_model: Type[BaseModel],
+        callback: Callable | None,
+    ) -> AsyncGenerator[ChatResponse, None]:
+        async with self.client.chat.completions.stream(**request) as stream:
+            chunks = (event.chunk async for event in stream if event.type == "chunk")
+            async for response in self._handle_streaming_response(chunks, structured_model, callback):
+                yield response
 
     def _handle_non_streaming_response(
         self,
