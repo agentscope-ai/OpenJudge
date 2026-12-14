@@ -366,7 +366,9 @@ class LLMGrader(BaseGrader):
                 metadata=parsed,  # type: ignore
             )
         elif self.mode == GraderMode.POINTWISE:
-            score = parsed.pop("score", 0)
+            if "score" not in parsed:
+                raise ValueError("Pointwise judge response is missing a score")
+            score = parsed.pop("score")
             reason = str(parsed.pop("reason", ""))
             result = GraderScore(
                 name=self.name,
