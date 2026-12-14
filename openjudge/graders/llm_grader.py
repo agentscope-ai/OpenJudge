@@ -343,7 +343,7 @@ class LLMGrader(BaseGrader):
             async for chunk in chat_response:  # type: ignore
                 chat_response = chunk  # Iterate through all chunks, keeping the last one
 
-        parsed = getattr(chat_response, "parsed", {}) or {}
+        parsed = dict(getattr(chat_response, "parsed", {}) or {})
 
         # Extract common fields before creating result objects
         eval_feedback_data = parsed.pop("eval_feedback", None)
