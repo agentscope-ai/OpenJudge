@@ -25,6 +25,7 @@ from openjudge.graders.agent.reasoning.reasoning_coherence import (
     DEFAULT_REASONING_COHERENCE_TEMPLATE,
     ReasoningCoherenceGrader,
 )
+from openjudge.graders.schema import GraderError
 from openjudge.models.schema.prompt_template import LanguageEnum
 
 
@@ -277,9 +278,8 @@ class TestReasoningCoherenceGraderUnit:
                 action="Some action",
             )
 
-            assert result.score == 0.0
-            assert "Evaluation error: API Error" in result.reason
-            assert result.metadata["raw_score"] == 0.0
+            assert isinstance(result, GraderError)
+            assert result.error == "Evaluation error: API Error"
 
     @pytest.mark.asyncio
     async def test_contradictory_plan_action(self):

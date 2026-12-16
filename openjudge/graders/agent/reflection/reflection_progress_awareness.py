@@ -13,7 +13,7 @@ from loguru import logger
 
 from openjudge.evaluation_strategy import BaseEvaluationStrategy
 from openjudge.graders.agent.utils import format_history
-from openjudge.graders.base_grader import GraderMode, GraderScore
+from openjudge.graders.base_grader import GraderError, GraderMode, GraderScore
 from openjudge.graders.llm_grader import LLMGrader
 from openjudge.models.base_chat_model import BaseChatModel
 from openjudge.models.schema.oai.message import ChatMessage
@@ -260,7 +260,7 @@ class ReflectionProgressAwarenessGrader(LLMGrader):
         history: Optional[List[Dict[str, Any]]] = None,
         context: Optional[str] = None,
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate reflection progress awareness
 
@@ -273,6 +273,7 @@ class ReflectionProgressAwarenessGrader(LLMGrader):
 
         Returns:
             GraderScore: Score with binary value (1.0 = good awareness, 0.0 = poor awareness)
+            GraderError: If the judge call fails
 
         Example:
             >>> result = await grader.aevaluate(
@@ -302,9 +303,10 @@ class ReflectionProgressAwarenessGrader(LLMGrader):
 
         except Exception as e:
             logger.error(f"Error evaluating reflection progress awareness: {e}")
-            normalized_score = 0.0
-            score = 0.0
-            reason = f"Evaluation error: {str(e)}"
+            return GraderError(
+                name=self.name,
+                error=f"Evaluation error: {str(e)}",
+            )
 
         # Prepare metadata
         metadata = {

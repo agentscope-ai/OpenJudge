@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Union
 from loguru import logger
 
 from openjudge.evaluation_strategy import BaseEvaluationStrategy
-from openjudge.graders.base_grader import GraderMode, GraderScore
+from openjudge.graders.base_grader import GraderError, GraderMode, GraderScore
 from openjudge.graders.llm_grader import LLMGrader
 from openjudge.models.base_chat_model import BaseChatModel
 from openjudge.models.schema.oai.message import ChatMessage
@@ -211,7 +211,7 @@ class ResponseCompletenessGrader(LLMGrader):
         response: str,
         context: Optional[str] = None,
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate response completeness.
 
@@ -222,6 +222,7 @@ class ResponseCompletenessGrader(LLMGrader):
 
         Returns:
             GraderScore: Score between 1 and 5
+            GraderError: If the judge call fails
         """
         # Format query as string
         if isinstance(query, list):
@@ -244,8 +245,10 @@ class ResponseCompletenessGrader(LLMGrader):
 
         except Exception as e:
             logger.error(f"Error evaluating response completeness: {e}")
-            score = 0.0
-            reason = f"Evaluation error: {str(e)}"
+            return GraderError(
+                name=self.name,
+                error=f"Evaluation error: {str(e)}",
+            )
 
         metadata = {
             "raw_score": score,
