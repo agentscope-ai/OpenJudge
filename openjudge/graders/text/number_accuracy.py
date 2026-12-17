@@ -76,9 +76,23 @@ class NumberAccuracyGrader(BaseGrader):
         self.tolerance = tolerance
         self.parse_ranges = parse_ranges
         # Only the opt-in range mode treats digit-adjacent hyphens as separators.
-        optional_minus = r"(?:(?<!\d)-)?" if parse_ranges else r"-?"
+        optional_minus = r"(?:(?<!\d)[-\u2212])?" if parse_ranges else r"[-\u2212]?"
         integer = r"(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)"
-        self._number_pattern = re.compile(optional_minus + rf"(?:{integer}\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+        self._number_pattern = re.compile(optional_minus + rf"(?:{integer}\.?\d*|\.\d+)(?:[eE][-+\u2212]?\d+)?")
+
+    @staticmethod
+    def _normalize_number(token: str) -> str:
+        """Normalize a matched numeric token for float and Decimal parsing.
+
+        Remove digit grouping and replace Unicode minus signs with ASCII hyphens.
+
+        Args:
+            token: A numeric token as matched by the number pattern.
+
+        Returns:
+            An equivalent numeric token accepted by float and Decimal.
+        """
+        return token.replace(",", "").replace("\u2212", "-")
 
     def _extract_numbers(self, text: str) -> List[float]:
         """
@@ -99,7 +113,7 @@ class NumberAccuracyGrader(BaseGrader):
             [3.14, 42.0]
         """
         numbers = self._number_pattern.findall(text)
-        return [float(n.replace(",", "")) for n in numbers if n]
+        return [float(self._normalize_number(n)) for n in numbers if n]
 
     def _within_tolerance(self, response: str, reference: str) -> bool:
         """Compare original numeric tokens without rounding them to floats.
@@ -111,9 +125,9 @@ class NumberAccuracyGrader(BaseGrader):
         Returns:
             Whether the absolute difference is at most the configured tolerance.
         """
-        response = response.replace(",", "")
-        reference = reference.replace(",", "")
         tolerance = Decimal(str(self.tolerance))
+        response = self._normalize_number(response)
+        reference = self._normalize_number(reference)
         if not tolerance.is_finite():
             return abs(float(response) - float(reference)) <= self.tolerance
 

@@ -13,6 +13,7 @@ from openjudge.graders.text.number_accuracy import NumberAccuracyGrader
     [
         ("Revenue was 1,234,567.50", "Revenue was 1234567.5", 1.0),
         ("Growth was -2,450", "Growth was -2450", 1.0),
+        ("The value is −1,234e−2", "The value is -12.34", 1.0),
         ("Results: 12, 30, 400", "Results: 12 30 400", 1.0),
         ("The result is 1,200", "The result is 1,500", 0.0),
     ],

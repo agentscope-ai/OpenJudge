@@ -346,6 +346,9 @@ class GradingRunner(BaseRunner):
                 ]
             }
 
+        Raises:
+            ValueError: If an aggregator name duplicates a grader name or another aggregator name.
+
         Example:
             >>> # Define graders
             >>> accuracy_grader = AccuracyGrader()
@@ -380,12 +383,23 @@ class GradingRunner(BaseRunner):
             ...         else:
             ...             print(f"  Sample {i}: Error - {result.error}")
         """
+        # The result dictionary shares a namespace between graders and aggregators.
+        # Capture it before starting any grading so that a collision cannot erase
+        # a grader result, even if the public configuration changes during a run.
+        grader_configs = self.grader_configs.copy()
+        aggregators = [(aggregator.__name__, aggregator) for aggregator in self.aggregators]
+        output_names = set(grader_configs)
+        for name, _ in aggregators:
+            if name in output_names:
+                raise ValueError(f"Duplicate grader or aggregator output name: {name!r}")
+            output_names.add(name)
+
         timing_context = (
             self.timing_collector.measure(
                 "grading_runner.dataset",
                 metadata={
                     "dataset_size": len(dataset),
-                    "grader_count": len(self.grader_configs),
+                    "grader_count": len(grader_configs),
                 },
             )
             if self.timing_collector
@@ -394,7 +408,7 @@ class GradingRunner(BaseRunner):
 
         with timing_context:
             # Create a dictionary to store result lists for each grader
-            grader_results: RunnerResult = {name: [] for name in self.grader_configs.keys()}
+            grader_results: RunnerResult = {name: [] for name in grader_configs.keys()}
 
             # Create coroutines for all evaluators and all samples
             all_coroutines = []
@@ -404,7 +418,7 @@ class GradingRunner(BaseRunner):
             executor = self.executor
 
             # Execute executor lifecycle
-            for name, config in self.grader_configs.items():
+            for name, config in grader_configs.items():
                 grader = config.grader
                 mapper = config.mapper
                 assert grader is not None
@@ -432,7 +446,7 @@ class GradingRunner(BaseRunner):
             all_results = await _gather_grading_tasks(all_coroutines, self.show_progress, "Evaluating a dataset")
 
             # Initialize lists for all graders
-            for name in self.grader_configs.keys():
+            for name in grader_configs.keys():
                 grader_results[name] = [None] * len(dataset)
 
             # Organize results by grader
@@ -440,13 +454,12 @@ class GradingRunner(BaseRunner):
                 grader_results[grader_name][sample_index] = result
 
             # Aggregate results
-            if self.aggregators:
-                for aggregator in self.aggregators:
-                    aggregator_name = aggregator.__name__
+            if aggregators:
+                for aggregator_name, aggregator in aggregators:
                     grader_results[aggregator_name] = [None] * len(dataset)
                     for i in range(len(dataset)):
                         grader_results[aggregator_name][i] = aggregator(
-                            {grader_name: grader_results[grader_name][i] for grader_name in self.grader_configs.keys()},
+                            {grader_name: grader_results[grader_name][i] for grader_name in grader_configs.keys()},
                         )
             return grader_results
 
