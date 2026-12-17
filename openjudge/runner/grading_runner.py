@@ -370,6 +370,9 @@ class GradingRunner(BaseRunner):
                 ]
             }
 
+        Raises:
+            ValueError: If an aggregator name duplicates a grader name or another aggregator name.
+
         Example:
             >>> # Define graders
             >>> accuracy_grader = AccuracyGrader()
@@ -404,12 +407,23 @@ class GradingRunner(BaseRunner):
             ...         else:
             ...             print(f"  Sample {i}: Error - {result.error}")
         """
+        # The result dictionary shares a namespace between graders and aggregators.
+        # Capture it before starting any grading so that a collision cannot erase
+        # a grader result, even if the public configuration changes during a run.
+        grader_configs = self.grader_configs.copy()
+        aggregators = [(aggregator.__name__, aggregator) for aggregator in self.aggregators]
+        output_names = set(grader_configs)
+        for name, _ in aggregators:
+            if name in output_names:
+                raise ValueError(f"Duplicate grader or aggregator output name: {name!r}")
+            output_names.add(name)
+
         timing_context = (
             self.timing_collector.measure(
                 "grading_runner.dataset",
                 metadata={
                     "dataset_size": len(dataset),
-                    "grader_count": len(self.grader_configs),
+                    "grader_count": len(grader_configs),
                 },
             )
             if self.timing_collector
@@ -418,12 +432,13 @@ class GradingRunner(BaseRunner):
 
         with timing_context:
             cases = tuple(dataset)
-            configs = [(name, config.grader, config.mapper) for name, config in self.grader_configs.items()]
+            configs = [(name, config.grader, config.mapper) for name, config in grader_configs.items()]
             executor = self.executor
             timing_collector = self.timing_collector
 
             def grades() -> Iterable[Coroutine[Any, Any, GraderResult]]:
                 for name, grader, mapper in configs:
+                    assert grader is not None
                     for index, case in enumerate(cases):
                         yield self._arun(
                             data=case,
@@ -448,13 +463,12 @@ class GradingRunner(BaseRunner):
             }
 
             # Aggregate results
-            if self.aggregators:
-                for aggregator in self.aggregators:
-                    aggregator_name = aggregator.__name__
+            if aggregators:
+                for aggregator_name, aggregator in aggregators:
                     grader_results[aggregator_name] = [None] * sample_count
                     for i in range(sample_count):
                         grader_results[aggregator_name][i] = aggregator(
-                            {grader_name: grader_results[grader_name][i] for grader_name in self.grader_configs.keys()},
+                            {grader_name: grader_results[grader_name][i] for grader_name in grader_configs.keys()},
                         )
             return grader_results
 
