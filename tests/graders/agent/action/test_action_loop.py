@@ -174,3 +174,22 @@ async def test_action_loop_detection_grader_keeps_unparsable_arguments():
 
     assert result.metadata["signatures"] == ["search: not json", "search: [1, 2]", "search"]
     assert result.score == 1.0
+
+
+@pytest.mark.asyncio
+async def test_action_loop_detection_grader_keeps_pair_order():
+    """Matching word sets still report every pair in the original trace order."""
+    result = await ActionLoopDetectionGrader().aevaluate(
+        messages=_tool_call_messages(
+            [{"query": text} for text in ("red blue", "apple pear", "BLUE red", "apple pear", "red blue")],
+        ),
+    )
+
+    assert result.score == 0.6
+    assert result.metadata["total_pair_count"] == 10
+    assert result.metadata["similar_pairs"] == [
+        ("search: query: red blue", "search: query: BLUE red", 1.0),
+        ("search: query: red blue", "search: query: red blue", 1.0),
+        ("search: query: apple pear", "search: query: apple pear", 1.0),
+        ("search: query: BLUE red", "search: query: red blue", 1.0),
+    ]

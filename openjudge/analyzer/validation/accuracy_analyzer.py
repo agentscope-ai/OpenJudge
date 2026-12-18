@@ -129,13 +129,13 @@ class AccuracyAnalyzer(BaseValidationAnalyzer):
         # Iterate over each sample and compare grader results with label values
         for sample, grader_result in zip(dataset, grader_results):
             label = self._extract(sample, label_path)
-            if label is None:
+            if not self._valid_label(label):
                 continue
 
             if not grader_result:
                 continue
 
-            if isinstance(grader_result, GraderScore) and hasattr(grader_result, "score"):
+            if isinstance(grader_result, GraderScore) and self._valid_score(grader_result):
                 predicted_value = grader_result.score
 
                 # Compare prediction with label value

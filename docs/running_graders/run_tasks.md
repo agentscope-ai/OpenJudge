@@ -174,7 +174,7 @@ runner = GradingRunner(
 )
 ```
 
-`WeightedSumAggregator` averages only graders that returned a finite `GraderScore` for a sample; errors, non-finite scores, and rankings are listed in the reason but do not contribute. If no grader returned a finite score for a sample (for example, every grader failed), the aggregated result for that sample is a `GraderError` rather than a score of 0.0, so check the result type before reading `.score`.
+`WeightedSumAggregator` averages graders that returned a finite `GraderScore` for a sample. Errors, non-finite scores, and rankings are listed in the reason and excluded from the average. The aggregate is a `GraderError` if no grader returned a finite score. When positive weights are configured, at least one of those graders must return a finite score. Check the result type before reading `.score`.
 
 ### Concurrency Control
 The GradingRunner is designed for high-performance evaluation by managing execution concurrency:

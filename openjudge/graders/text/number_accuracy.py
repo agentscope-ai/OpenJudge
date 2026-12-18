@@ -50,6 +50,7 @@ class NumberAccuracyGrader(BaseGrader):
         strategy: BaseEvaluationStrategy | None = None,
         *,
         parse_ranges: bool = False,
+        parse_grouped_numbers: bool = False,
         **kwargs: Any,
     ) -> None:
         """
@@ -60,6 +61,8 @@ class NumberAccuracyGrader(BaseGrader):
             strategy: The evaluation strategy to use. Defaults to DirectEvaluationStrategy.
             parse_ranges: Treat a hyphen immediately after a digit as a separator.
                 Defaults to False, preserving minus signs in expressions such as 5-3.
+            parse_grouped_numbers: Treat comma-separated thousands as one number.
+                Defaults to False, so compact lists such as [1,200] contain two numbers.
             **kwargs: Additional keyword arguments passed to BaseGrader.
 
         Example:
@@ -77,7 +80,7 @@ class NumberAccuracyGrader(BaseGrader):
         self.parse_ranges = parse_ranges
         # Only the opt-in range mode treats digit-adjacent hyphens as separators.
         optional_minus = r"(?:(?<!\d)[-\u2212])?" if parse_ranges else r"[-\u2212]?"
-        integer = r"(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)"
+        integer = r"(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)" if parse_grouped_numbers else r"\d+"
         self._number_pattern = re.compile(optional_minus + rf"(?:{integer}\.?\d*|\.\d+)(?:[eE][-+\u2212]?\d+)?")
 
     @staticmethod

@@ -20,5 +20,17 @@ from openjudge.graders.text.number_accuracy import NumberAccuracyGrader
 )
 async def test_grouped_numbers_are_compared_as_one_value(response, reference, score):
     """Preserve both numbers separated by punctuation and grouped decimal values."""
-    result = await NumberAccuracyGrader().aevaluate(response=response, reference_response=reference)
+    result = await NumberAccuracyGrader(parse_grouped_numbers=True).aevaluate(
+        response=response, reference_response=reference
+    )
     assert result.score == pytest.approx(score)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reference,score", [("[1, 200]", 1.0), ("[1200]", 0.0)])
+async def test_default_preserves_compact_numeric_lists(reference, score):
+    """A comma still separates numbers unless grouping is enabled."""
+    result = await NumberAccuracyGrader().aevaluate(response="[1,200]", reference_response=reference)
+    assert result.score == pytest.approx(score)
+    assert result.metadata["response_numbers"] == [1.0, 200.0]
