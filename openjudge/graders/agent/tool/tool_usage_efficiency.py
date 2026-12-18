@@ -16,6 +16,7 @@ from openjudge.evaluation_strategy.base_evaluation_strategy import (
 from openjudge.graders.agent.utils import (
     calculate_text_similarity,
     extract_action_observation_pairs,
+    parse_tool_arguments,
 )
 from openjudge.graders.base_grader import BaseGrader, GraderMode, GraderScore
 
@@ -74,14 +75,9 @@ class ToolUsageEfficiencyGrader(BaseGrader):
         """Extract a normalized tool call signature for comparison."""
         function = action.get("function", {})
         name = function.get("name", "")
-        raw_args = function.get("arguments", "{}")
-        try:
-            args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-            sorted_args = sorted(args.items())
-            args_str = ",".join(f"{k}={v}" for k, v in sorted_args)
-            return f"{name}({args_str})"
-        except (json.JSONDecodeError, AttributeError):
-            return f"{name}({raw_args})"
+        args = parse_tool_arguments(function.get("arguments", "{}"))
+        # Preserve argument types and boundaries while ignoring object key order at every depth.
+        return json.dumps([name, args], sort_keys=True, default=str)
 
     async def _aevaluate(
         self,
