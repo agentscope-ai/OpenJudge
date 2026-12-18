@@ -85,16 +85,16 @@ class OpenAIChatModel(BaseChatModel):
         self.kwargs = kwargs or {}
 
         # Initialize client
-        client_args = client_args or {}
+        client_args = dict(client_args or {})
         if api_key:
             client_args["api_key"] = api_key
         else:
-            client_args["api_key"] = os.getenv("OPENAI_API_KEY")
+            client_args.setdefault("api_key", os.getenv("OPENAI_API_KEY"))
 
         if base_url:
             client_args["base_url"] = base_url
         else:
-            client_args["base_url"] = os.getenv("OPENAI_BASE_URL", None)
+            client_args.setdefault("base_url", os.getenv("OPENAI_BASE_URL"))
 
         if organization:
             client_args["organization"] = organization
