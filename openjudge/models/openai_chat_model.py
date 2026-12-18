@@ -9,7 +9,7 @@ from loguru import logger
 from openai import AsyncOpenAI
 from pydantic import BaseModel
 
-from openjudge.models.base_chat_model import BaseChatModel
+from openjudge.models.base_chat_model import TOOL_CHOICE_MODES, BaseChatModel
 from openjudge.models.schema.oai.message import ChatMessage
 from openjudge.models.schema.oai.response import ChatResponse
 from openjudge.utils.utils import repair_and_load_json
@@ -138,6 +138,14 @@ class OpenAIChatModel(BaseChatModel):
 
         return normalized_messages
 
+    def _format_tool_choice(self, choice: str, tools: list[dict] | None) -> str | dict[str, Any]:
+        """Validate and encode the public tool choice for Chat Completions."""
+        self._validate_tool_choice(choice, tools)
+        choice = choice.strip()
+        if choice in TOOL_CHOICE_MODES:
+            return "required" if choice == "any" else choice
+        return {"type": "function", "function": {"name": choice}}
+
     async def achat(
         self,
         messages: list[dict | ChatMessage],
@@ -219,8 +227,7 @@ class OpenAIChatModel(BaseChatModel):
         if tools:
             kwargs["tools"] = tools
         if tool_choice:
-            kwargs["tool_choice"] = tool_choice
-            self._validate_tool_choice(tool_choice, tools)
+            kwargs["tool_choice"] = self._format_tool_choice(tool_choice, tools)
 
         if structured_model:
             if tools or tool_choice:

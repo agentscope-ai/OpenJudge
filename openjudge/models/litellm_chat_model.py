@@ -147,8 +147,7 @@ class LiteLLMChatModel(OpenAIChatModel):
             if tools:
                 call_kwargs["tools"] = tools
             if tool_choice:
-                self._validate_tool_choice(tool_choice, tools)
-                call_kwargs["tool_choice"] = tool_choice
+                call_kwargs["tool_choice"] = self._format_tool_choice(tool_choice, tools)
 
         response = await litellm.acompletion(**call_kwargs)
 
