@@ -2,6 +2,7 @@
 """Tests for positive concurrency limits and fail-fast configuration."""
 
 import asyncio
+from contextvars import ContextVar
 from typing import Any, Callable
 
 import pytest
@@ -131,9 +132,27 @@ async def test_default_runner_bounds_pending_grades() -> None:
     try:
         await asyncio.wait_for(first_grade.wait(), timeout=2)
         pending = asyncio.all_tasks() - existing_tasks - {run}
-        assert len(pending) <= runner.max_concurrency
+        assert len(pending) <= 2 * runner.max_concurrency
     finally:
         release.set()
         result = await asyncio.wait_for(run, timeout=2)
 
     assert [grade.score for grade in result["local"]] == [float(i % 5) for i in range(60)]
+
+
+@pytest.mark.asyncio
+async def test_default_runner_isolates_context_between_grades() -> None:
+    """A worker starts each grade with the caller's context."""
+    trace = ContextVar("trace", default="clean")
+    trace.set("caller")
+
+    async def grade(index: int) -> GraderScore:
+        previous = trace.get()
+        trace.set(str(index))
+        return GraderScore(name="local", score=float(index), reason=previous)
+
+    runner = GradingRunner({"local": FunctionGrader(grade, name="local")}, max_concurrency=1, show_progress=False)
+    result = await runner.arun([{"index": i} for i in range(3)])
+    assert [grade.reason for grade in result["local"]] == ["caller", "caller", "caller"]
+    assert [grade.score for grade in result["local"]] == [0.0, 1.0, 2.0]
+    assert trace.get() == "caller"

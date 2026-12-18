@@ -150,7 +150,7 @@ class GraderBenchmark:
             Dict of kwargs for the grader's aevaluate(), or None if inapplicable.
         """
         input_data = sample.get("input", {})
-        response_data = sample.get(side, {})
+        response_data = sample.get(side)
         if response_data is None:
             return None
 
@@ -399,7 +399,7 @@ class GraderBenchmark:
         if self.eval_mode == "pairwise":
             result = await self.evaluate_pairwise(grader, dataset, verbose)
         else:
-            result = await self.evaluate_pointwise(grader, dataset, verbose)
+            result = await self.evaluate_pointwise(grader, dataset, verbose=verbose)
 
         result.model_name = model_name
 
