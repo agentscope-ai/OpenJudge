@@ -7,6 +7,7 @@ using a semaphore to limit the number of simultaneous operations.
 
 import asyncio
 from typing import Any, Awaitable, Callable
+from weakref import WeakValueDictionary
 
 from .base_resource_executor import BaseResourceExecutor, R
 
@@ -38,14 +39,15 @@ class SemaphoreResourceExecutor(BaseResourceExecutor):
         """
         if max_concurrency <= 0:
             raise ValueError("max_concurrency must be greater than 0")
-        self._semaphore = asyncio.Semaphore(max_concurrency)
+        self._max_concurrency = max_concurrency
+        self._semaphores: WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakValueDictionary()
 
     async def submit(self, fn: Callable[..., Awaitable[R]], **kwargs: Any) -> R:
         """Submit a task for local execution with concurrency control.
 
         This method wraps the provided function with concurrency control using
         an asyncio.Semaphore. It ensures that no more than max_concurrency
-        operations are running simultaneously.
+        operations are running simultaneously on the current event loop.
 
         Args:
             fn: The asynchronous function to execute
@@ -59,5 +61,10 @@ class SemaphoreResourceExecutor(BaseResourceExecutor):
         Raises:
             Exception: Any exceptions raised by the function being executed
         """
-        async with self._semaphore:
+        loop = asyncio.get_running_loop()
+        semaphore = self._semaphores.get(loop)
+        if semaphore is None:
+            semaphore = asyncio.Semaphore(self._max_concurrency)
+            self._semaphores[loop] = semaphore
+        async with semaphore:
             return await fn(**kwargs)
