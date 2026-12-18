@@ -10,11 +10,12 @@ Classes:
     GradingRunner: Main runner class for executing evaluators.
 """
 
+import asyncio
 import copy
 from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable, Coroutine, Dict, List, Tuple, Union
+from typing import Any, Callable, Coroutine, Dict, Iterable, List, Tuple, Union
 
 from loguru import logger
 from tqdm.asyncio import tqdm_asyncio
@@ -37,7 +38,12 @@ _BATCH_PROGRESS_RUNNERS: ContextVar[tuple[Any, ...]] = ContextVar("batch_progres
 
 
 async def _gather_grading_tasks(
-    coroutines: List[Coroutine[Any, Any, Any]], show_progress: bool, description: str
+    coroutines: Iterable[Coroutine[Any, Any, Any]],
+    show_progress: bool,
+    description: str,
+    *,
+    total: int | None = None,
+    worker_limit: int | None = None,
 ) -> List[Any]:
     """Collect results in input order and drain owned tasks if the run fails or is cancelled.
 
@@ -45,12 +51,31 @@ async def _gather_grading_tasks(
         coroutines: Grading or dataset operations owned by this run.
         show_progress: Whether to display completed operation counts.
         description: Label for the progress bar.
+        total: Number of operations, so a lazy iterable can stay lazy.
+        worker_limit: Cap on workers that draw operations from the iterable.
 
     Returns:
         Results in the same order as the input operations.
     """
-    with tqdm_asyncio(total=len(coroutines), desc=description, disable=not show_progress) as progress:
-        return await _gather_with_cleanup(*coroutines, on_complete=progress.update if show_progress else None)
+    if total is None:
+        coroutines = tuple(coroutines)
+        total = len(coroutines)
+    with tqdm_asyncio(total=total, desc=description, disable=not show_progress) as progress:
+        if worker_limit is None:
+            return await _gather_with_cleanup(*coroutines, on_complete=progress.update if show_progress else None)
+
+        results: List[Any] = [None] * total
+        queued = enumerate(coroutines)
+
+        async def grade_next() -> None:
+            for index, coroutine in queued:
+                # Match eager scheduling's fresh task context for each sample.
+                results[index] = await asyncio.create_task(coroutine)
+                if show_progress:
+                    progress.update()
+
+        await _gather_with_cleanup(*(grade_next() for _ in range(min(total, worker_limit))))
+        return results
 
 
 @dataclass
@@ -210,6 +235,7 @@ class GradingRunner(BaseRunner):
         self.max_concurrency = max_concurrency
         self.show_progress = show_progress
         self.executor = executor or SemaphoreResourceExecutor(max_concurrency)
+        self._worker_limit = max_concurrency if executor is None else None
         self.enable_timing = enable_timing or timing_collector is not None
         self.timing_collector = timing_collector or (TimingCollector() if self.enable_timing else None)
 
@@ -419,57 +445,42 @@ class GradingRunner(BaseRunner):
         )
 
         with timing_context:
-            # Create a dictionary to store result lists for each grader
-            grader_results: RunnerResult = {name: [] for name in grader_configs.keys()}
-
-            # Create coroutines for all evaluators and all samples
-            all_coroutines = []
-            coroutine_info = []  # Track (grader_name, sample_index) for each coroutine
-
-            # Use the executor from self
+            cases = tuple(dataset)
+            configs = [(name, config.grader, config.mapper) for name, config in grader_configs.items()]
             executor = self.executor
+            timing_collector = self.timing_collector
 
-            # Execute executor lifecycle
-            for name, config in grader_configs.items():
-                grader = config.grader
-                mapper = config.mapper
-                assert grader is not None
-
-                # Create coroutines for the current evaluator on all samples
-                for i, case in enumerate(dataset):
-                    all_coroutines.append(
-                        self._arun(
+            def grades() -> Iterable[Coroutine[Any, Any, GraderResult]]:
+                for name, grader, mapper in configs:
+                    assert grader is not None
+                    for index, case in enumerate(cases):
+                        yield self._arun(
                             data=case,
                             grader=grader,
                             mapper=mapper,
                             executor=executor,
-                            timing_collector=self.timing_collector,
-                            timing_metadata={
-                                "grader_config_name": name,
-                                "sample_index": i,
-                            },
-                        ),
-                    )
-                    coroutine_info.append(
-                        (name, i),
-                    )  # Record grader name and sample index
+                            timing_collector=timing_collector,
+                            timing_metadata={"grader_config_name": name, "sample_index": index},
+                        )
 
-            # Execute all evaluator-sample coroutines concurrently
-            all_results = await _gather_grading_tasks(all_coroutines, self.show_progress, "Evaluating a dataset")
-
-            # Initialize lists for all graders
-            for name in grader_configs.keys():
-                grader_results[name] = [None] * len(dataset)
-
-            # Organize results by grader
-            for (grader_name, sample_index), result in zip(coroutine_info, all_results):
-                grader_results[grader_name][sample_index] = result
+            sample_count = len(cases)
+            all_results = await _gather_grading_tasks(
+                grades(),
+                self.show_progress,
+                "Evaluating a dataset",
+                total=sample_count * len(configs),
+                worker_limit=self._worker_limit,
+            )
+            grader_results: RunnerResult = {
+                name: all_results[index * sample_count : (index + 1) * sample_count]
+                for index, (name, _, _) in enumerate(configs)
+            }
 
             # Aggregate results
             if aggregators:
                 for aggregator_name, aggregator in aggregators:
-                    grader_results[aggregator_name] = [None] * len(dataset)
-                    for i in range(len(dataset)):
+                    grader_results[aggregator_name] = [None] * sample_count
+                    for i in range(sample_count):
                         grader_results[aggregator_name][i] = aggregator(
                             {grader_name: grader_results[grader_name][i] for grader_name in grader_configs.keys()},
                         )
