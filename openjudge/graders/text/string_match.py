@@ -162,10 +162,16 @@ class StringMatchGrader(BaseGrader):
             ValueError: If algorithm is not supported
         """
         # Get compute function
-        compute_fn = COMPUTE_FUNCTIONS[self.algorithm]
+        algorithm = kwargs.pop("algorithm", self.algorithm)
+        if algorithm not in COMPUTE_FUNCTIONS:
+            raise ValueError(
+                f"Unknown algorithm '{algorithm}'. "
+                f"Supported algorithms: {', '.join(sorted(COMPUTE_FUNCTIONS.keys()))}",
+            )
+        compute_fn = COMPUTE_FUNCTIONS[algorithm]
 
         # Build params: default algorithm params -> init config -> kwargs override
-        params = {**DEFAULT_PARAMS.get(self.algorithm, {})}
+        params = {**DEFAULT_PARAMS.get(algorithm, {})}
 
         # Apply init-level configuration if applicable to the algorithm
         if "case_sensitive" in params and "case_sensitive" not in kwargs:
@@ -190,13 +196,13 @@ class StringMatchGrader(BaseGrader):
             )
 
         # Format reason based on algorithm
-        reason = self._format_reason(self.algorithm, score, details)
+        reason = self._format_reason(algorithm, score, details)
 
         return GraderScore(
             name=self.name,
             score=score,
             reason=reason,
-            metadata={**details, "algorithm": self.algorithm},
+            metadata={**details, "algorithm": algorithm},
         )
 
     def _format_reason(

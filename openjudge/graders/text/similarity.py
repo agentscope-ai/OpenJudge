@@ -188,10 +188,16 @@ class SimilarityGrader(BaseGrader):
         """
 
         # Get compute function
-        compute_fn = COMPUTE_FUNCTIONS[self.algorithm]
+        algorithm = kwargs.pop("algorithm", self.algorithm)
+        if algorithm not in COMPUTE_FUNCTIONS:
+            raise ValueError(
+                f"Unknown algorithm '{algorithm}'. "
+                f"Supported algorithms: {', '.join(sorted(COMPUTE_FUNCTIONS.keys()))}",
+            )
+        compute_fn = COMPUTE_FUNCTIONS[algorithm]
 
         # Build params: default algorithm params -> init config -> kwargs override
-        params = {**DEFAULT_PARAMS.get(self.algorithm, {})}
+        params = {**DEFAULT_PARAMS.get(algorithm, {})}
 
         # Apply init-level configuration if applicable to the algorithm
         if "normalize" in params and "normalize" not in kwargs:
@@ -209,7 +215,7 @@ class SimilarityGrader(BaseGrader):
         params.update(kwargs)
 
         # Special handling for METEOR NLTK data
-        if self.algorithm == "meteor":
+        if algorithm == "meteor":
             self._ensure_nltk_data()
 
         # Call the compute function
@@ -226,13 +232,13 @@ class SimilarityGrader(BaseGrader):
             )
 
         # Format reason based on algorithm
-        reason = self._format_reason(self.algorithm, score, details)
+        reason = self._format_reason(algorithm, score, details)
 
         return GraderScore(
             name=self.name,
             score=score,
             reason=reason,
-            metadata={**details, "algorithm": self.algorithm},
+            metadata={**details, "algorithm": algorithm},
         )
 
     def _ensure_nltk_data(self) -> None:
