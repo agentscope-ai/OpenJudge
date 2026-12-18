@@ -8,6 +8,7 @@ evaluations against benchmark datasets with support for both pairwise
 """
 
 import json
+import math
 import os
 import time
 from dataclasses import dataclass, field
@@ -30,10 +31,11 @@ class BenchmarkResult:
         total: Number of samples that were scored and count toward ``accuracy``.
         elapsed_seconds: Wall-clock duration of the run.
         status: "success", "no_samples", "all_failed" (every attempted sample had a failed
-            grader call), "missing_api_key" or "load_error: ...".
+            grader call or an unusable score), "missing_api_key" or "load_error: ...".
         results: One record per scored sample.
         error_output: Messages of the failed grader calls, prefixed with the sample id.
-        failed: Number of samples left out of ``total`` because a grader call failed.
+        failed: Number of samples left out of ``total`` because a grader call failed or
+            returned a score that is not a finite number (NaN or infinity).
     """
 
     grader_name: str
@@ -192,12 +194,14 @@ class GraderBenchmark:
 
         Returns:
             ``(score, None)`` if the grader scored the inputs, ``(None, error)`` if it
-            raised or returned a GraderError.
+            raised, returned a GraderError or returned a score that is NaN or infinite.
         """
         try:
             result = await grader.aevaluate(**inputs)
             if isinstance(result, GraderError):
                 return None, result.error
+            if not math.isfinite(result.score):
+                return None, f"Score is not a finite number: {result.score}"
             return result.score, None
         except Exception as e:
             return None, f"{type(e).__name__}: {e}"
@@ -226,8 +230,8 @@ class GraderBenchmark:
         """Run pairwise evaluation (chosen > rejected).
 
         A sample that only has one side is checked against 0.5 instead. A sample
-        with a failed grader call on either side is left out of the accuracy and
-        counted in ``failed``.
+        with a failed grader call or a non-finite score on either side is left out
+        of the accuracy and counted once in ``failed``.
 
         Args:
             grader: The grader instance.
@@ -327,8 +331,8 @@ class GraderBenchmark:
         For each sample, checks if the grader score meets the expected
         threshold. The expected direction (above/below) is determined
         by the sample's "expected" field or defaults to above threshold.
-        A sample whose grader call failed is left out of the accuracy and
-        counted in ``failed``.
+        A sample whose grader call failed or returned a non-finite score is left
+        out of the accuracy and counted in ``failed``.
 
         Args:
             grader: The grader instance.
@@ -477,7 +481,7 @@ class GraderBenchmark:
         accuracy = f"{result.accuracy:.2%}" if result.total > 0 else "N/A"
         print(f"{'Pairwise' if self.eval_mode == 'pairwise' else 'Pointwise'} Accuracy: {accuracy}")
         if result.failed:
-            print(f"Failed: {result.failed} (grader call failed, not counted in the accuracy)")
+            print(f"Failed: {result.failed} (grader call failed or score not finite, not counted in the accuracy)")
         print(f"{'=' * 60}")
 
         return result

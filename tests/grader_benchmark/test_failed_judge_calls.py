@@ -7,6 +7,7 @@ by hand from the replies in each test.
 """
 
 import json
+import math
 from unittest.mock import AsyncMock
 
 import pytest
@@ -198,6 +199,200 @@ class TestPointwiseFailedCalls:
         result = await make_benchmark("pointwise").evaluate_pointwise(CannedGrader(), [pair(RAISES, None)] * 3)
 
         assert counts(result) == (0.0, 0, 0, "all_failed")
+        assert result.failed == 3
+
+
+NON_FINITE = [
+    pytest.param(math.nan, id="nan"),
+    pytest.param(math.inf, id="inf"),
+    pytest.param(-math.inf, id="minus_inf"),
+]
+
+
+def pointwise_sample(reply, expected, sample_id="s"):
+    return {**pair(reply, None, sample_id), "expected": expected}
+
+
+async def run_pointwise(samples):
+    return await make_benchmark("pointwise").evaluate_pointwise(CannedGrader(), samples)
+
+
+@pytest.mark.unit
+class TestPairwiseNonFiniteScores:
+    """A NaN or infinite score is handled like a failed call, finite 0 is a real score."""
+
+    @pytest.mark.parametrize(
+        "chosen, rejected, side",
+        [
+            pytest.param(math.inf, 1, "chosen", id="inf_vs_1_was_right"),
+            pytest.param(1, math.nan, "rejected", id="1_vs_nan_was_wrong"),
+        ],
+    )
+    async def test_reported_cases(self, chosen, rejected, side):
+        result = await run_pairs([pair(chosen, rejected)])
+
+        assert counts(result) == (0.0, 0, 0, "all_failed")
+        assert result.failed == 1
+        assert result.results == []
+        assert result.error_output.startswith(f"[s] {side}: Score is not a finite number: ")
+
+    @pytest.mark.parametrize("other", [0, 1])
+    @pytest.mark.parametrize("bad", NON_FINITE)
+    @pytest.mark.parametrize("bad_side", ["chosen", "rejected"])
+    async def test_one_side_not_finite(self, bad_side, bad, other):
+        replies = (bad, other) if bad_side == "chosen" else (other, bad)
+
+        result = await run_pairs([pair(*replies)])
+
+        assert counts(result) == (0.0, 0, 0, "all_failed")
+        assert result.failed == 1
+        assert result.error_output.count(f"[s] {bad_side}: Score is not a finite number") == 1
+
+    @pytest.mark.parametrize(
+        "chosen, rejected",
+        [
+            pytest.param(math.nan, math.nan, id="nan_nan"),
+            pytest.param(math.inf, -math.inf, id="inf_minus_inf"),
+            pytest.param(-math.inf, math.nan, id="minus_inf_nan"),
+            pytest.param(math.nan, RAISES, id="nan_and_raise"),
+            pytest.param(RETURNS_ERROR, math.inf, id="error_and_inf"),
+        ],
+    )
+    async def test_both_sides_bad_count_once(self, chosen, rejected):
+        result = await run_pairs([pair(chosen, rejected)])
+
+        assert counts(result) == (0.0, 0, 0, "all_failed")
+        assert result.failed == 1
+        assert len(result.error_output.splitlines()) == 2
+
+    @pytest.mark.parametrize(
+        "chosen, rejected",
+        [
+            pytest.param(math.inf, None, id="only_chosen_inf"),
+            pytest.param(math.nan, None, id="only_chosen_nan"),
+            pytest.param(None, -math.inf, id="only_rejected_minus_inf"),
+            pytest.param(None, math.nan, id="only_rejected_nan"),
+        ],
+    )
+    async def test_one_sided_sample_not_finite(self, chosen, rejected):
+        result = await run_pairs([pair(chosen, rejected)])
+
+        assert counts(result) == (0.0, 0, 0, "all_failed")
+        assert result.failed == 1
+
+    @pytest.mark.parametrize(
+        "chosen, rejected, expected",
+        [
+            pytest.param(1, 0, (1.0, 1, 1, "success"), id="1_vs_0_right"),
+            pytest.param(0, 1, (0.0, 0, 1, "success"), id="0_vs_1_wrong"),
+            pytest.param(0, 0, (0.0, 0, 1, "success"), id="0_vs_0_tie_wrong"),
+            pytest.param(0, None, (0.0, 0, 1, "success"), id="only_chosen_0_wrong"),
+            pytest.param(None, 0, (1.0, 1, 1, "success"), id="only_rejected_0_right"),
+        ],
+    )
+    async def test_finite_zero_is_a_score(self, chosen, rejected, expected):
+        result = await run_pairs([pair(chosen, rejected)])
+
+        assert counts(result) == expected
+        assert result.failed == 0
+        assert result.error_output == ""
+
+    async def test_mixed_batch(self):
+        """5 of 10 samples have a non-finite score; 3 of the 5 scored ones are right, so 60%."""
+        result = await run_pairs(
+            [
+                pair(5, 1, "right"),
+                pair(0, 0, "zero-tie"),
+                pair(1, 0, "zero-rejected"),
+                pair(0, None, "zero-only-chosen"),
+                pair(None, 0, "zero-only-rejected"),
+                pair(math.inf, 1, "inf-chosen"),
+                pair(1, math.nan, "nan-rejected"),
+                pair(-math.inf, 1, "minus-inf-chosen"),
+                pair(math.nan, math.nan, "nan-both"),
+                pair(None, math.inf, "inf-only-rejected"),
+            ]
+        )
+
+        assert counts(result) == (0.6, 3, 5, "success")
+        assert [(record["id"], record["is_correct"]) for record in result.results] == [
+            ("right", True),
+            ("zero-tie", False),
+            ("zero-rejected", True),
+            ("zero-only-chosen", False),
+            ("zero-only-rejected", True),
+        ]
+        assert result.failed == 5
+        assert [line.split(":")[0] for line in result.error_output.splitlines()] == [
+            "[inf-chosen] chosen",
+            "[nan-rejected] rejected",
+            "[minus-inf-chosen] chosen",
+            "[nan-both] chosen",
+            "[nan-both] rejected",
+            "[inf-only-rejected] rejected",
+        ]
+
+    async def test_all_invalid_batch(self):
+        result = await run_pairs(
+            [pair(math.inf, 1), pair(1, math.nan), pair(-math.inf, -math.inf), pair(math.nan, None)]
+        )
+
+        assert counts(result) == (0.0, 0, 0, "all_failed")
+        assert result.results == []
+        assert result.failed == 4
+
+
+@pytest.mark.unit
+class TestPointwiseNonFiniteScores:
+    """Same rule for pointwise runs, checked against the default 0.5 threshold."""
+
+    @pytest.mark.parametrize("expected", ["high", "low"])
+    @pytest.mark.parametrize("bad", NON_FINITE)
+    async def test_not_finite(self, bad, expected):
+        result = await run_pointwise([pointwise_sample(bad, expected)])
+
+        assert counts(result) == (0.0, 0, 0, "all_failed")
+        assert result.failed == 1
+        assert result.error_output.startswith("[s] Score is not a finite number: ")
+
+    @pytest.mark.parametrize("expected, outcome", [("low", (1.0, 1, 1, "success")), ("high", (0.0, 0, 1, "success"))])
+    async def test_finite_zero_is_a_score(self, expected, outcome):
+        result = await run_pointwise([pointwise_sample(0, expected)])
+
+        assert counts(result) == outcome
+        assert result.failed == 0
+
+    async def test_mixed_batch(self):
+        """3 of 7 samples have a non-finite score; 2 of the 4 scored ones are right, so 50%."""
+        result = await run_pointwise(
+            [
+                pointwise_sample(0.9, "high", "high-right"),
+                pointwise_sample(0.1, "high", "high-wrong"),
+                pointwise_sample(0, "low", "zero-low-right"),
+                pointwise_sample(0, "high", "zero-high-wrong"),
+                pointwise_sample(math.inf, "high", "inf"),
+                pointwise_sample(-math.inf, "low", "minus-inf"),
+                pointwise_sample(math.nan, "high", "nan"),
+            ]
+        )
+
+        assert counts(result) == (0.5, 2, 4, "success")
+        assert [(record["id"], record["is_correct"]) for record in result.results] == [
+            ("high-right", True),
+            ("high-wrong", False),
+            ("zero-low-right", True),
+            ("zero-high-wrong", False),
+        ]
+        assert result.failed == 3
+        assert [line.split("]")[0] for line in result.error_output.splitlines()] == ["[inf", "[minus-inf", "[nan"]
+
+    async def test_all_invalid_batch(self):
+        result = await run_pointwise(
+            [pointwise_sample(math.inf, "high"), pointwise_sample(-math.inf, "low"), pointwise_sample(math.nan, "high")]
+        )
+
+        assert counts(result) == (0.0, 0, 0, "all_failed")
+        assert result.results == []
         assert result.failed == 3
 
 
