@@ -14,6 +14,9 @@ Example:
     ```
 """
 
+import json
+from typing import Any
+
 import pytest
 
 from openjudge.graders.agent.tool.tool_usage_efficiency import ToolUsageEfficiencyGrader
@@ -109,6 +112,34 @@ class TestToolUsageEfficiencyGraderUnit:
         assert result.metadata["duplicate_calls"] == 1
         assert result.metadata["unique_tool_calls"] == 1
         assert result.metadata["redundancy_penalty"] > 0.0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "first, second, duplicates",
+        [
+            ({"limit": 5}, {"limit": "5"}, 0),
+            ({"q": "cars,sort=price"}, {"q": "cars", "sort": "price"}, 0),
+            ({"where": {"city": "Bern", "limit": 5}}, '{"where":{"limit":5,"city":"Bern"}}', 1),
+            ({"ids": [1, 2]}, {"ids": [2, 1]}, 0),
+        ],
+    )
+    async def test_duplicate_calls_preserve_argument_structure(self, first: Any, second: Any, duplicates: int) -> None:
+        """Only object key order should be irrelevant to the redundancy penalty."""
+        calls = [
+            {"id": str(i), "type": "function", "function": {"name": "search", "arguments": args}}
+            for i, args in enumerate((first, second))
+        ]
+        messages = [
+            {"role": "assistant", "tool_calls": calls},
+            {"role": "tool", "tool_call_id": "0", "content": "same"},
+            {"role": "tool", "tool_call_id": "1", "content": "same"},
+        ]
+
+        result = await ToolUsageEfficiencyGrader().aevaluate(messages=messages)
+
+        assert result.metadata["duplicate_calls"] == duplicates
+        assert result.metadata["unique_tool_calls"] == 2 - duplicates
+        assert result.metadata["redundancy_penalty"] == duplicates / 2
 
     @pytest.mark.asyncio
     async def test_diverse_tool_calls(self):
@@ -326,7 +357,7 @@ class TestToolUsageEfficiencyGraderUnit:
         }
 
         sig = grader._extract_tool_signature(action)
-        assert sig == "search(limit=5,query=weather)"
+        assert json.loads(sig) == ["search", {"limit": 5, "query": "weather"}]
 
     def test_extract_tool_signature_empty_args(self):
         """Test _extract_tool_signature with empty arguments"""
@@ -340,7 +371,7 @@ class TestToolUsageEfficiencyGraderUnit:
         }
 
         sig = grader._extract_tool_signature(action)
-        assert sig == "list_files()"
+        assert json.loads(sig) == ["list_files", {}]
 
     def test_extract_tool_signature_invalid_json(self):
         """Test _extract_tool_signature with invalid JSON arguments"""
@@ -354,7 +385,7 @@ class TestToolUsageEfficiencyGraderUnit:
         }
 
         sig = grader._extract_tool_signature(action)
-        assert sig == "search(not valid json)"
+        assert json.loads(sig) == ["search", "not valid json"]
 
     def test_extract_tool_signature_dict_args(self):
         """Test _extract_tool_signature when arguments is already a dict"""
@@ -368,7 +399,7 @@ class TestToolUsageEfficiencyGraderUnit:
         }
 
         sig = grader._extract_tool_signature(action)
-        assert sig == "search(query=weather)"
+        assert json.loads(sig) == ["search", {"query": "weather"}]
 
     @pytest.mark.asyncio
     async def test_metadata_fields(self):

@@ -20,6 +20,7 @@ from openjudge.graders.agent.action.action_loop import ActionLoopDetectionGrader
 from openjudge.graders.agent.observation.observation_information_gain import (
     ObservationInformationGainGrader,
 )
+from openjudge.graders.format.json.json_match import JsonMatchGrader
 
 
 class TestBenchmarkResult:
@@ -107,6 +108,34 @@ class TestGraderBenchmark:
             result = await benchmark.load_dataset(local_dir=tmpdir)
             assert len(result) == 1
             assert result[0]["id"] == "test_001"
+
+    @pytest.mark.asyncio
+    async def test_evaluate_pointwise_reads_flat_inputs(self, tmp_path):
+        """Flat inputs and chosen-response inputs both contribute to the result."""
+        exact = {"reference_response": '{"count": 2}', "response": '{"count": 2}'}
+        different = {"reference_response": '{"count": 2}', "response": '{"count": 3}'}
+        data = [
+            {"id": "match", "input": exact, "expected": "high"},
+            {"id": "mismatch", "input": different, "expected": "low"},
+            {"id": "wrapped", "input": {}, "chosen": {"response": exact}, "expected": "high"},
+        ]
+        (tmp_path / "pointwise.json").write_text(json.dumps(data), encoding="utf-8")
+        benchmark = GraderBenchmark(
+            grader_class=JsonMatchGrader,
+            data_file="pointwise.json",
+            eval_mode="pointwise",
+            needs_model=False,
+        )
+
+        result = await benchmark.evaluate(local_dir=str(tmp_path))
+
+        assert result.status == "success"
+        assert result.total == 3
+        assert [(row["id"], row["score"]) for row in result.results] == [
+            ("match", 1.0),
+            ("mismatch", 0.0),
+            ("wrapped", 1.0),
+        ]
 
     @pytest.mark.asyncio
     async def test_evaluate_pairwise_no_loops(self):
