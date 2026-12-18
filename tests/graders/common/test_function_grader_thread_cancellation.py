@@ -17,7 +17,44 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("return_kind", ["coroutine", "generator", "future"])
+async def test_cancelled_sync_wrapper_does_not_cancel_a_shared_future() -> None:
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+    started = asyncio.Event()
+    release = threading.Event()
+    shared = loop.create_future()
+
+    async def wait_shared():
+        return await shared
+
+    waiter = asyncio.create_task(wait_shared())
+
+    def wrapper():
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(timeout=5)
+        return shared
+
+    task = asyncio.create_task(FunctionGrader(wrapper, name="sample").aevaluate())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        release.set()
+        # The single worker must finish the abandoned call before this sentinel runs.
+        await asyncio.wait_for(loop.run_in_executor(None, lambda: None), timeout=3)
+        await asyncio.sleep(0)  # process any cleanup callback already queued on the loop
+        shared.set_result("still available")
+        assert await asyncio.wait_for(waiter, timeout=2) == "still available"
+    finally:
+        release.set()
+        if not shared.done():
+            shared.cancel()
+        await asyncio.gather(task, waiter, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("return_kind", ["coroutine", "generator"])
 @pytest.mark.parametrize("return_before_cancel", [False, True])
 async def test_cancelled_sync_wrapper_cleans_up_its_late_awaitable(
     return_kind: str, return_before_cancel: bool
@@ -26,7 +63,6 @@ async def test_cancelled_sync_wrapper_cleans_up_its_late_awaitable(
     started = threading.Event()
     release = threading.Event()
     returned = threading.Event()
-    result_future = asyncio.get_running_loop().create_future()
     made = []
 
     async def result():
@@ -40,11 +76,7 @@ async def test_cancelled_sync_wrapper_cleans_up_its_late_awaitable(
     def wrapper():
         started.set()
         assert release.wait(timeout=5)
-        value = (
-            result()
-            if return_kind == "coroutine"
-            else generator_result() if return_kind == "generator" else result_future
-        )
+        value = result() if return_kind == "coroutine" else generator_result()
         made.append(value)
         returned.set()
         return value
@@ -65,9 +97,7 @@ async def test_cancelled_sync_wrapper_cleans_up_its_late_awaitable(
         def is_cleaned():
             if return_kind == "coroutine":
                 return inspect.getcoroutinestate(made[0]) == inspect.CORO_CLOSED
-            if return_kind == "generator":
-                return inspect.getgeneratorstate(made[0]) == inspect.GEN_CLOSED
-            return result_future.cancelled()
+            return inspect.getgeneratorstate(made[0]) == inspect.GEN_CLOSED
 
         async def cleaned():
             while not is_cleaned():
@@ -80,7 +110,6 @@ async def test_cancelled_sync_wrapper_cleans_up_its_late_awaitable(
         for value in made:
             if inspect.iscoroutine(value) or inspect.isgenerator(value):
                 value.close()
-        result_future.cancel()
 
 
 @pytest.mark.asyncio
@@ -141,42 +170,6 @@ async def test_late_thread_exception_is_not_reported_as_unhandled() -> None:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
         loop.set_exception_handler(previous_handler)
-
-
-@pytest.mark.asyncio
-async def test_late_failed_future_has_its_exception_consumed() -> None:
-    """An already failed future returned after cancellation does not emit an unhandled warning."""
-    started = threading.Event()
-    release = threading.Event()
-    consumed = asyncio.Event()
-
-    class TrackingFuture(asyncio.Future):
-        """Expose when the abandoned future's exception was retrieved."""
-
-        def exception(self):
-            consumed.set()
-            return super().exception()
-
-    future = TrackingFuture()
-    future.set_exception(ValueError("late future failure"))
-
-    def wrapper():
-        started.set()
-        assert release.wait(timeout=5)
-        return future
-
-    task = asyncio.create_task(FunctionGrader(wrapper, name="sample").aevaluate())
-    try:
-        assert await asyncio.wait_for(asyncio.to_thread(started.wait, 2), timeout=3)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        release.set()
-        await asyncio.wait_for(consumed.wait(), timeout=2)
-    finally:
-        release.set()
-        await asyncio.gather(task, return_exceptions=True)
-        future.exception()
 
 
 def test_late_coroutine_is_closed_even_after_event_loop_is_closed() -> None:

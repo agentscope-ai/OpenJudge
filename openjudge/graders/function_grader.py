@@ -28,26 +28,17 @@ from openjudge.graders.schema import GraderMode, GraderRank, GraderScore
 
 
 def _discard_unclaimed_result(result: Any) -> None:
-    """Clean up a coroutine or future returned after its caller was cancelled."""
+    """Close an unstarted coroutine returned after its caller was cancelled.
+
+    Futures and tasks can be shared with other callers; their ownership is
+    unknown until this evaluation starts awaiting them, so leave them alone.
+    """
     if inspect.iscoroutine(result):
         if inspect.getcoroutinestate(result) == inspect.CORO_CREATED:
             result.close()
     elif inspect.isgenerator(result) and inspect.isawaitable(result):
         if inspect.getgeneratorstate(result) == inspect.GEN_CREATED:
             result.close()
-    elif isinstance(result, asyncio.Future):
-
-        def cancel_or_consume() -> None:
-            if not result.done():
-                result.cancel()
-            elif not result.cancelled():
-                result.exception()
-
-        try:
-            result.get_loop().call_soon_threadsafe(cancel_or_consume)
-        except RuntimeError:
-            # Its loop is already closed and cannot run the future's callbacks.
-            pass
 
 
 async def _call_sync_function(func: Callable, kwargs: dict[str, Any]) -> Any:
