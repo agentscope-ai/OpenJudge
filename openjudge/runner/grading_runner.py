@@ -12,6 +12,7 @@ Classes:
 
 import copy
 from contextlib import nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Coroutine, Dict, List, Tuple, Union
 
@@ -31,6 +32,8 @@ from openjudge.runner.resource_executor.semaphore_resource_executor import (
 from openjudge.utils.concurrency import _gather_with_cleanup
 from openjudge.utils.mapping import parse_data_with_mapper
 from openjudge.utils.timer import TimingCollector
+
+_BATCH_PROGRESS_RUNNERS: ContextVar[tuple[Any, ...]] = ContextVar("batch_progress_runners", default=())
 
 
 async def _gather_grading_tasks(
@@ -218,6 +221,15 @@ class GradingRunner(BaseRunner):
         else:
             self.aggregators = aggregators
 
+    @property
+    def show_progress(self) -> bool:
+        """Whether progress is enabled in the current run's context."""
+        return self._show_progress and not any(runner is self for runner in _BATCH_PROGRESS_RUNNERS.get())
+
+    @show_progress.setter
+    def show_progress(self, enabled: bool) -> None:
+        self._show_progress = enabled
+
     @classmethod
     async def _arun(
         cls,
@@ -346,6 +358,9 @@ class GradingRunner(BaseRunner):
                 ]
             }
 
+        Raises:
+            ValueError: If an aggregator name duplicates a grader name or another aggregator name.
+
         Example:
             >>> # Define graders
             >>> accuracy_grader = AccuracyGrader()
@@ -380,12 +395,23 @@ class GradingRunner(BaseRunner):
             ...         else:
             ...             print(f"  Sample {i}: Error - {result.error}")
         """
+        # The result dictionary shares a namespace between graders and aggregators.
+        # Capture it before starting any grading so that a collision cannot erase
+        # a grader result, even if the public configuration changes during a run.
+        grader_configs = self.grader_configs.copy()
+        aggregators = [(aggregator.__name__, aggregator) for aggregator in self.aggregators]
+        output_names = set(grader_configs)
+        for name, _ in aggregators:
+            if name in output_names:
+                raise ValueError(f"Duplicate grader or aggregator output name: {name!r}")
+            output_names.add(name)
+
         timing_context = (
             self.timing_collector.measure(
                 "grading_runner.dataset",
                 metadata={
                     "dataset_size": len(dataset),
-                    "grader_count": len(self.grader_configs),
+                    "grader_count": len(grader_configs),
                 },
             )
             if self.timing_collector
@@ -394,7 +420,7 @@ class GradingRunner(BaseRunner):
 
         with timing_context:
             # Create a dictionary to store result lists for each grader
-            grader_results: RunnerResult = {name: [] for name in self.grader_configs.keys()}
+            grader_results: RunnerResult = {name: [] for name in grader_configs.keys()}
 
             # Create coroutines for all evaluators and all samples
             all_coroutines = []
@@ -404,7 +430,7 @@ class GradingRunner(BaseRunner):
             executor = self.executor
 
             # Execute executor lifecycle
-            for name, config in self.grader_configs.items():
+            for name, config in grader_configs.items():
                 grader = config.grader
                 mapper = config.mapper
                 assert grader is not None
@@ -432,7 +458,7 @@ class GradingRunner(BaseRunner):
             all_results = await _gather_grading_tasks(all_coroutines, self.show_progress, "Evaluating a dataset")
 
             # Initialize lists for all graders
-            for name in self.grader_configs.keys():
+            for name in grader_configs.keys():
                 grader_results[name] = [None] * len(dataset)
 
             # Organize results by grader
@@ -440,13 +466,12 @@ class GradingRunner(BaseRunner):
                 grader_results[grader_name][sample_index] = result
 
             # Aggregate results
-            if self.aggregators:
-                for aggregator in self.aggregators:
-                    aggregator_name = aggregator.__name__
+            if aggregators:
+                for aggregator_name, aggregator in aggregators:
                     grader_results[aggregator_name] = [None] * len(dataset)
                     for i in range(len(dataset)):
                         grader_results[aggregator_name][i] = aggregator(
-                            {grader_name: grader_results[grader_name][i] for grader_name in self.grader_configs.keys()},
+                            {grader_name: grader_results[grader_name][i] for grader_name in grader_configs.keys()},
                         )
             return grader_results
 
@@ -550,21 +575,19 @@ class GradingRunner(BaseRunner):
         )
 
         with timing_context:
-            # Temporarily disable show_progress for individual arun calls to avoid progress bar conflicts
-            original_show_progress = self.show_progress
-            self.show_progress = False
+            # Suppress inner bars only in this batch's task context, not on the shared runner.
+            enclosing = _BATCH_PROGRESS_RUNNERS.get()
+            show_progress = self.show_progress
+            token = _BATCH_PROGRESS_RUNNERS.set((*enclosing, self))
 
             try:
                 # Create tasks for each dataset
                 tasks = [self.arun(dataset, *args, **kwargs) for dataset in datasets]
 
                 # Execute all dataset tasks concurrently with progress bar
-                all_results = await _gather_grading_tasks(
-                    tasks, original_show_progress, f"Evaluating {len(tasks)} datasets"
-                )
+                all_results = await _gather_grading_tasks(tasks, show_progress, f"Evaluating {len(tasks)} datasets")
 
                 # Return results as a list
                 return list(all_results)
             finally:
-                # Restore original show_progress setting
-                self.show_progress = original_show_progress
+                _BATCH_PROGRESS_RUNNERS.reset(token)

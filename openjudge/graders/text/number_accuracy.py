@@ -76,8 +76,23 @@ class NumberAccuracyGrader(BaseGrader):
         self.tolerance = tolerance
         self.parse_ranges = parse_ranges
         # Only the opt-in range mode treats digit-adjacent hyphens as separators.
-        optional_minus = r"(?:(?<!\d)-)?" if parse_ranges else r"-?"
-        self._number_pattern = re.compile(optional_minus + r"(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+        optional_minus = r"(?:(?<!\d)[-\u2212])?" if parse_ranges else r"[-\u2212]?"
+        self._number_pattern = re.compile(optional_minus + r"(?:\d+\.?\d*|\.\d+)(?:[eE][-+\u2212]?\d+)?")
+
+    @staticmethod
+    def _to_ascii_minus(token: str) -> str:
+        """Return *token* with Unicode minus signs spelled as an ASCII hyphen.
+
+        Text written for humans uses U+2212 MINUS SIGN rather than the ASCII
+        hyphen, and ``float``/``Decimal`` only accept the ASCII one.
+
+        Args:
+            token: A numeric token as matched by the number pattern.
+
+        Returns:
+            The same token with U+2212 replaced by ``-``.
+        """
+        return token.replace("\u2212", "-")
 
     def _extract_numbers(self, text: str) -> List[float]:
         """
@@ -98,7 +113,7 @@ class NumberAccuracyGrader(BaseGrader):
             [3.14, 42.0]
         """
         numbers = self._number_pattern.findall(text)
-        return [float(n) for n in numbers if n]
+        return [float(self._to_ascii_minus(n)) for n in numbers if n]
 
     def _within_tolerance(self, response: str, reference: str) -> bool:
         """Compare original numeric tokens without rounding them to floats.
@@ -111,6 +126,8 @@ class NumberAccuracyGrader(BaseGrader):
             Whether the absolute difference is at most the configured tolerance.
         """
         tolerance = Decimal(str(self.tolerance))
+        response = self._to_ascii_minus(response)
+        reference = self._to_ascii_minus(reference)
         if not tolerance.is_finite():
             return abs(float(response) - float(reference)) <= self.tolerance
 

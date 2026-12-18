@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """OpenAI Client."""
 
+import asyncio
 import copy
+import inspect
 import os
 from typing import Any, AsyncGenerator, Callable, Dict, Literal, Type
 
@@ -9,10 +11,22 @@ from loguru import logger
 from openai import AsyncOpenAI
 from pydantic import BaseModel
 
-from openjudge.models.base_chat_model import BaseChatModel
+from openjudge.models.base_chat_model import TOOL_CHOICE_MODES, BaseChatModel
 from openjudge.models.schema.oai.message import ChatMessage
 from openjudge.models.schema.oai.response import ChatResponse
 from openjudge.utils.utils import repair_and_load_json
+
+
+async def _close_provider_stream(stream: Any) -> None:
+    """Release the network stream across OpenAI and LiteLLM SDK versions."""
+    close = getattr(stream, "aclose", None) or getattr(stream, "close", None)
+    if callable(close):
+        try:
+            result = close()
+            if inspect.isawaitable(result):
+                await result
+        except Exception as error:
+            logger.warning(f"Failed to close the chat stream: {error}")
 
 
 def _format_audio_data_for_qwen_omni(messages: list[dict | ChatMessage]) -> list[dict]:
@@ -85,16 +99,16 @@ class OpenAIChatModel(BaseChatModel):
         self.kwargs = kwargs or {}
 
         # Initialize client
-        client_args = client_args or {}
+        client_args = dict(client_args or {})
         if api_key:
             client_args["api_key"] = api_key
         else:
-            client_args["api_key"] = os.getenv("OPENAI_API_KEY")
+            client_args.setdefault("api_key", os.getenv("OPENAI_API_KEY"))
 
         if base_url:
             client_args["base_url"] = base_url
         else:
-            client_args["base_url"] = os.getenv("OPENAI_BASE_URL", None)
+            client_args.setdefault("base_url", os.getenv("OPENAI_BASE_URL"))
 
         if organization:
             client_args["organization"] = organization
@@ -137,6 +151,14 @@ class OpenAIChatModel(BaseChatModel):
             )
 
         return normalized_messages
+
+    def _format_tool_choice(self, choice: str, tools: list[dict] | None) -> str | dict[str, Any]:
+        """Validate and encode the public tool choice for Chat Completions."""
+        self._validate_tool_choice(choice, tools)
+        choice = choice.strip()
+        if choice in TOOL_CHOICE_MODES:
+            return "required" if choice == "any" else choice
+        return {"type": "function", "function": {"name": choice}}
 
     async def achat(
         self,
@@ -219,8 +241,7 @@ class OpenAIChatModel(BaseChatModel):
         if tools:
             kwargs["tools"] = tools
         if tool_choice:
-            kwargs["tool_choice"] = tool_choice
-            self._validate_tool_choice(tool_choice, tools)
+            kwargs["tool_choice"] = self._format_tool_choice(tool_choice, tools)
 
         if structured_model:
             if tools or tool_choice:
@@ -400,6 +421,9 @@ class OpenAIChatModel(BaseChatModel):
                         chunk_response = ChatResponse(**chunk_data)
                         yield chunk_response
                         last_chunk = chunk
+        except (asyncio.CancelledError, GeneratorExit):
+            await _close_provider_stream(stream)
+            raise
         except Exception as e:
             logger.warning(f"Error during streaming: {e}")
             raise
@@ -418,6 +442,8 @@ class OpenAIChatModel(BaseChatModel):
 
                 # Parse structured output if needed
                 if structured_model:
+                    if getattr(final_choice, "finish_reason", None) != "stop":
+                        raise ValueError("Structured response stream did not finish successfully.")
                     try:
                         # Try to parse the full content as structured output
                         parsed = repair_and_load_json(full_content)

@@ -6,7 +6,18 @@ how evaluations are performed, including execution patterns, retries, and result
 """
 
 from abc import ABC, abstractmethod
+from math import isfinite
 from typing import Any, Awaitable, Callable
+
+
+def _finite_score(score: Any) -> bool:
+    """Return whether a numeric score is finite without rejecting large integers."""
+    try:
+        return isfinite(score)
+    except OverflowError:
+        return isinstance(score, int)
+    except (TypeError, ValueError):
+        return False
 
 
 class BaseEvaluationStrategy(ABC):
