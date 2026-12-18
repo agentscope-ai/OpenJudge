@@ -29,6 +29,7 @@ from openjudge.graders.base_grader import (
 )
 from openjudge.graders.schema import (
     EvalFeedback,
+    GraderError,
     GraderRankCallback,
     GraderScoreCallback,
 )
@@ -251,7 +252,7 @@ class LLMGrader(BaseGrader):
             **config_copy,
         )
 
-    async def _aevaluate(self, **kwargs: Any) -> GraderScore | GraderRank:
+    async def _aevaluate(self, **kwargs: Any) -> GraderScore | GraderRank | GraderError:
         """Evaluate using LLM.
 
         Performs evaluation using a large language model according to the configured
@@ -366,7 +367,13 @@ class LLMGrader(BaseGrader):
                 metadata=parsed,  # type: ignore
             )
         elif self.mode == GraderMode.POINTWISE:
-            score = parsed.pop("score", 0)
+            if "score" not in parsed:
+                return GraderError(
+                    name=self.name,
+                    error="Pointwise judge response is missing a score",
+                    reason=str(parsed.get("reason", "")),
+                )
+            score = parsed.pop("score")
             reason = str(parsed.pop("reason", ""))
             result = GraderScore(
                 name=self.name,
