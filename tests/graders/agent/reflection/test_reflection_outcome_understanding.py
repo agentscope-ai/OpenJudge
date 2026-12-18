@@ -37,6 +37,7 @@ from openjudge.analyzer.validation import (
     FalsePositiveAnalyzer,
 )
 from openjudge.graders.agent import ReflectionOutcomeUnderstandingGrader
+from openjudge.graders.schema import GraderError
 from openjudge.models.openai_chat_model import OpenAIChatModel
 from openjudge.models.schema.prompt_template import LanguageEnum
 from openjudge.runner.grading_runner import GraderConfig, GradingRunner
@@ -179,8 +180,8 @@ class TestReflectionOutcomeUnderstandingGraderUnit:
             )
 
             # Assertions
-            assert result.score == 0.0
-            assert "Evaluation error: API Error" in result.reason
+            assert isinstance(result, GraderError)
+            assert result.error == "Evaluation error: API Error"
 
 
 # ==================== QUALITY TESTS ====================

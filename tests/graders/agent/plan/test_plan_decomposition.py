@@ -25,6 +25,7 @@ from openjudge.graders.agent.plan.plan_decomposition import (
     DEFAULT_PLAN_DECOMPOSITION_TEMPLATE,
     PlanDecompositionGrader,
 )
+from openjudge.graders.schema import GraderError
 from openjudge.models.schema.prompt_template import LanguageEnum
 
 
@@ -292,6 +293,5 @@ class TestPlanDecompositionGraderUnit:
                 plan="1. Step one 2. Step two",
             )
 
-            assert result.score == 0.0
-            assert "Evaluation error: API Error" in result.reason
-            assert result.metadata["raw_score"] == 0.0
+            assert isinstance(result, GraderError)
+            assert result.error == "Evaluation error: API Error"
