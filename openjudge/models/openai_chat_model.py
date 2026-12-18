@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """OpenAI Client."""
 
+import asyncio
 import copy
+import inspect
 import os
 from typing import Any, AsyncGenerator, Callable, Dict, Literal, Type
 
@@ -13,6 +15,18 @@ from openjudge.models.base_chat_model import TOOL_CHOICE_MODES, BaseChatModel
 from openjudge.models.schema.oai.message import ChatMessage
 from openjudge.models.schema.oai.response import ChatResponse
 from openjudge.utils.utils import repair_and_load_json
+
+
+async def _close_provider_stream(stream: Any) -> None:
+    """Release the network stream across OpenAI and LiteLLM SDK versions."""
+    close = getattr(stream, "aclose", None) or getattr(stream, "close", None)
+    if callable(close):
+        try:
+            result = close()
+            if inspect.isawaitable(result):
+                await result
+        except Exception as error:
+            logger.warning(f"Failed to close the chat stream: {error}")
 
 
 def _format_audio_data_for_qwen_omni(messages: list[dict | ChatMessage]) -> list[dict]:
@@ -407,6 +421,9 @@ class OpenAIChatModel(BaseChatModel):
                         chunk_response = ChatResponse(**chunk_data)
                         yield chunk_response
                         last_chunk = chunk
+        except (asyncio.CancelledError, GeneratorExit):
+            await _close_provider_stream(stream)
+            raise
         except Exception as e:
             logger.warning(f"Error during streaming: {e}")
             # Even if streaming has issues, we try to yield a final response with accumulated content
