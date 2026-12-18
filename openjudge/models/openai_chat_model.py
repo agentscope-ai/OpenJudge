@@ -275,6 +275,9 @@ class OpenAIChatModel(BaseChatModel):
             if not stream:
                 kwargs.pop("stream", None)
                 response = await self.client.chat.completions.parse(**kwargs)
+            elif isinstance(structured_model, type) and issubclass(structured_model, BaseModel):
+                kwargs.pop("stream", None)
+                return self._handle_structured_stream(kwargs, structured_model, callback)
             else:
                 response = await self.client.chat.completions.create(**kwargs)
         else:
@@ -285,6 +288,30 @@ class OpenAIChatModel(BaseChatModel):
 
         # Non-streaming response
         return self._handle_non_streaming_response(response, structured_model, callback)
+
+    async def _handle_structured_stream(
+        self,
+        request: Dict[str, Any],
+        structured_model: Type[BaseModel],
+        callback: Callable | None,
+    ) -> AsyncGenerator[ChatResponse, None]:
+        async with self.client.chat.completions.stream(**request) as stream:
+            role = "assistant"
+            async for event in stream:
+                if event.type == "chunk" and event.chunk.choices:
+                    delta = event.chunk.choices[0].delta
+                    role = delta.role or role
+                    data = delta.model_dump()
+                    data["role"] = role
+                    yield ChatResponse(**data)
+
+            completion = await stream.get_final_completion()
+            if not completion.choices:
+                raise ValueError("No choices found in the structured response stream.")
+            choice = completion.choices[0]
+            if choice.finish_reason != "stop" or choice.message.parsed is None:
+                raise ValueError("Structured response stream did not finish with a validated response.")
+            yield self._handle_non_streaming_response(completion, structured_model, callback)
 
     def _handle_non_streaming_response(
         self,
@@ -310,7 +337,13 @@ class OpenAIChatModel(BaseChatModel):
 
         if response.choices:
             choice = response.choices[0]
-            message_data = choice.message.model_dump()
+            message = choice.message
+            # The SDK's parsed model is serialized explicitly below.
+            message_data = (
+                message.model_dump(exclude={"parsed"})
+                if structured_model and isinstance(message, BaseModel)
+                else message.model_dump()
+            )
             # Ensure parsed field is present and is a dict
             message_data.setdefault("parsed", {})
             parsed_response = ChatResponse(**message_data)
