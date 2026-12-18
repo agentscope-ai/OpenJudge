@@ -3,6 +3,12 @@
 
 import pytest
 
+from openjudge.evaluation_strategy.average_evaluation_strategy import (
+    AverageEvaluationStrategy,
+)
+from openjudge.evaluation_strategy.voting_evaluation_strategy import (
+    VotingEvaluationStrategy,
+)
 from openjudge.graders.llm_grader import LLMGrader
 from openjudge.graders.schema import GraderError, GraderScore
 from openjudge.models.base_chat_model import BaseChatModel
@@ -43,3 +49,33 @@ async def test_runner_distinguishes_missing_score_from_a_valid_score(score):
         assert isinstance(result, GraderScore)
         assert result.score == score
         assert result.reason == "fixture explanation"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "strategy,expected",
+    [(AverageEvaluationStrategy(num_evaluations=3), 4.5), (VotingEvaluationStrategy(num_votes=3), 4.0)],
+)
+@pytest.mark.parametrize("all_missing", [False, True])
+async def test_repeated_scoring_filters_missing_judgments(strategy, expected, all_missing):
+    """An invalid judgment does not discard the other repetitions."""
+    missing = {"reason": "fixture explanation"}
+    replies = iter([missing] * 3 if all_missing else [{**missing, "score": 5}, missing, {**missing, "score": 4}])
+
+    class SequenceJudge(FixtureJudge):
+        """Share the canned reply sequence across strategy copies."""
+
+        async def achat(self, *args, **kwargs):
+            return ChatResponse(role="assistant", content="", parsed=next(replies).copy())
+
+    grader = LLMGrader(model=SequenceJudge(missing), name="fixture", template="Score {answer}", strategy=strategy)
+    runner = GradingRunner({"fixture": grader}, show_progress=False)
+    (result,) = (await runner.arun([{"answer": "example"}]))["fixture"]
+
+    if all_missing:
+        assert isinstance(result, GraderError)
+    else:
+        assert isinstance(result, GraderScore)
+        assert result.score == expected
+        assert "2 valid evaluations" in result.reason

@@ -65,7 +65,9 @@ class GRPOTournamentEvaluationStrategy(BaseEvaluationStrategy):
             0 if resp_i wins, 1 if resp_j wins, None on error.
         """
         result = await call_fn(query=query, response_1=resp_i, response_2=resp_j)
-        if not isinstance(result, GraderRank):
+        # A valid listwise ranking may have a different number of candidates.
+        # Only a two-candidate permutation can decide this pair.
+        if not isinstance(result, GraderRank) or result.rank not in ([1, 2], [2, 1]):
             return None
         return 0 if result.rank[0] == 1 else 1
 
@@ -86,7 +88,12 @@ class GRPOTournamentEvaluationStrategy(BaseEvaluationStrategy):
             call_fn(query=query, response_1=resp_i, response_2=resp_j),
             call_fn(query=query, response_1=resp_j, response_2=resp_i),
         )
-        if not isinstance(ab, GraderRank) or not isinstance(ba, GraderRank):
+        if (
+            not isinstance(ab, GraderRank)
+            or not isinstance(ba, GraderRank)
+            or ab.rank not in ([1, 2], [2, 1])
+            or ba.rank not in ([1, 2], [2, 1])
+        ):
             return None
 
         i_wins_ab = ab.rank[0] == 1
@@ -161,7 +168,7 @@ class GRPOTournamentEvaluationStrategy(BaseEvaluationStrategy):
                 GraderScore(
                     name="grpo_tournament",
                     score=net_win_rate,
-                    reason=f"Net win rate: {wins[idx]}W / {c - wins[idx]}L " f"out of {c} valid comparison(s).",
+                    reason=f"Net win rate: {wins[idx]}W / {c - wins[idx]}L out of {c} valid comparison(s).",
                     metadata={
                         "wins": wins[idx],
                         "losses": c - wins[idx],

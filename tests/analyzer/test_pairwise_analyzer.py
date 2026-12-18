@@ -58,6 +58,75 @@ class TestPairwiseAnalyzer:
         assert "Analyzed 2 pairwise comparisons" in result.metadata["explanation"]
         assert "computed from 2 of 3 results" in result.metadata["explanation"]
 
+    @pytest.mark.parametrize("models", [("retired", "b"), ("a", "retired"), ("a", "a")])
+    def test_analyze_skips_unconfigured_and_self_comparisons(self, models):
+        """Count only comparisons between different configured models."""
+        model_a, model_b = models
+        dataset = [
+            {"metadata": {"model_a": "a", "model_b": "b"}},
+            {"metadata": {"model_a": model_a, "model_b": model_b}},
+        ]
+        grader_results = [
+            GraderScore(name="pairwise", score=1.0, reason="a wins"),
+            GraderScore(name="pairwise", score=0.0, reason="second wins"),
+        ]
+
+        result = PairwiseAnalyzer(model_names=["a", "b"]).analyze(dataset, grader_results)
+
+        assert result.total_comparisons == 1
+        assert result.win_rates == {"a": 1.0, "b": 0.0}
+        assert result.metadata["skipped_results"] == 1
+        assert result.metadata["coverage_rate"] == 0.5
+
+    @pytest.mark.parametrize("model_names", [["a", "b"], ["b", "a"]])
+    @pytest.mark.parametrize("model_a, model_b", [("retired", "b"), ("a", "retired"), ("a", "a")])
+    def test_invalid_pairs_alone_do_not_create_rankings(self, model_names, model_a, model_b):
+        """Skipping every pair must leave the ranking empty in either model order."""
+        dataset = [{"metadata": {"model_a": model_a, "model_b": model_b}}]
+        results = [GraderScore(name="pairwise", score=1.0, reason="first wins")]
+
+        result = PairwiseAnalyzer(model_names=model_names).analyze(dataset, results)
+
+        assert result.total_comparisons == 0
+        assert result.rankings == []
+        assert result.best_model == result.worst_model == ""
+        assert result.win_matrix == {"a": {"b": 0.0}, "b": {"a": 0.0}}
+        assert result.metadata["skipped_results"] == 1
+        assert result.metadata["coverage_rate"] == 0.0
+
+    @pytest.mark.parametrize("count", [0, 1])
+    def test_no_rankings_without_valid_comparisons(self, count: int) -> None:
+        """Empty and failed runs have no winner or loser."""
+        dataset = [{"metadata": {"model_a": "a", "model_b": "b"}}] * count
+        results = [GraderError(name="pairwise", reason="timeout", error="timeout")] * count
+
+        result = PairwiseAnalyzer(model_names=["a", "b"]).analyze(dataset, results)
+
+        assert result.total_comparisons == 0
+        assert result.rankings == []
+        assert result.best_model == result.worst_model == ""
+        assert result.win_rates == {"a": 0.0, "b": 0.0}
+        assert result.metadata["error_results"] == count
+
+    def test_rank_only_models_with_valid_comparisons(self) -> None:
+        """Keep a zero-win participant in the rankings and omit an unscored model."""
+        dataset = [
+            {"metadata": {"model_a": "a", "model_b": "b"}},
+            {"metadata": {"model_a": "b", "model_b": "c"}},
+        ]
+        results = [
+            GraderScore(name="pairwise", score=1.0, reason="a wins"),
+            GraderError(name="pairwise", reason="timeout", error="timeout"),
+        ]
+
+        result = PairwiseAnalyzer(model_names=["a", "b", "c"]).analyze(dataset, results)
+
+        assert result.rankings == [("a", 1.0), ("b", 0.0)]
+        assert result.best_model == "a"
+        assert result.worst_model == "b"
+        assert result.win_rates == {"a": 1.0, "b": 0.0, "c": 0.0}
+        assert result.win_matrix["c"] == {"a": 0.0, "b": 0.0}
+
     def test_analyze_length_mismatch_raises(self):
         """Test analyze method rejects a results list that does not match the dataset length."""
         dataset = [

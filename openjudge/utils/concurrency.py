@@ -86,10 +86,17 @@ class ConcurrencyManager:
         that at most ``max_concurrency`` coroutines run simultaneously.
 
         Args:
-            coro: The coroutine to execute.
+            coro: The coroutine to execute. If cancelled while waiting for a
+                permit, the unstarted coroutine is closed without executing it.
 
         Returns:
             The result of the coroutine.
         """
-        async with self._semaphore:
-            return await coro
+        started = False
+        try:
+            async with self._semaphore:
+                started = True
+                return await coro
+        finally:
+            if not started:
+                coro.close()

@@ -136,3 +136,25 @@ async def test_omitted_body_and_other_models(model_name: str) -> None:
     assert chunks[-1].content == "ready"
     assert ("enable_thinking" in requests[0]) == (model_name == "qwen-local-test")
     assert "enable_thinking" not in requests[1]
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_client_options_are_preserved_and_resolved(explicit: bool) -> None:
+    """Model calls respect the configured gateway without changing caller options."""
+    requests: list[dict[str, Any]] = []
+    captured = []
+
+    def complete(request: httpx.Request) -> httpx.Response:
+        captured.append((str(request.url), request.headers["authorization"]))
+        return endpoint(requests).handle_request(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(complete)) as client:
+        options = {"http_client": client, "api_key": "gateway-key", "base_url": "https://gateway.invalid/v1"}
+        override = {"api_key": "override-key", "base_url": "https://override.invalid/v1"} if explicit else {}
+        model = OpenAIChatModel(model="ordinary-model", client_args=options, **override)
+        result = await model.achat([{"role": "user", "content": "ready?"}])
+
+    assert result.content == "ready"
+    expected = override or options
+    assert captured == [(f"{expected['base_url']}/chat/completions", f"Bearer {expected['api_key']}")]
+    assert options == {"http_client": client, "api_key": "gateway-key", "base_url": "https://gateway.invalid/v1"}
