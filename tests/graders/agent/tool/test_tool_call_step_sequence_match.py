@@ -321,19 +321,24 @@ async def test_tool_call_sequence_match_grader_recall_vs_precision():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("basis", [None, "predicted"])
 @pytest.mark.parametrize(
-    ("predicted_names", "reference_names", "expected"),
+    ("predicted_names", "reference_names", "reference_score", "predicted_score"),
     [
-        (["search", "summarize"], ["search"], 0.5),
-        (["search"], ["search", "summarize"], 1.0),
+        (["search", "summarize"], ["search"], 1.0, 0.5),
+        (["search"], ["search", "summarize"], 0.5, 1.0),
     ],
 )
-async def test_loose_step_precision_averages_predicted_steps(predicted_names, reference_names, expected):
-    """Extra predicted steps reduce precision and unattempted steps only affect recall."""
+async def test_loose_step_precision_uses_selected_basis(
+    predicted_names, reference_names, reference_score, predicted_score, basis
+):
+    """Preserve historical scores unless the predicted-step denominator is requested."""
+    options = {"precision_step_basis": basis} if basis else {}
     grader = ToolCallStepSequenceMatchGrader(
         strict_mode=False,
         use_jaccard_similarity=False,
         metric_type="precision",
+        **options,
     )
 
     result = await grader.aevaluate(
@@ -342,7 +347,30 @@ async def test_loose_step_precision_averages_predicted_steps(predicted_names, re
     )
 
     assert isinstance(result, GraderScore)
-    assert result.score == expected
+    assert result.score == (predicted_score if basis else reference_score)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"strict_mode": False, "use_jaccard_similarity": False, "metric_type": "recall"},
+        {"strict_mode": True, "use_jaccard_similarity": False, "metric_type": "precision"},
+        {"strict_mode": False, "use_jaccard_similarity": True, "metric_type": "precision"},
+    ],
+)
+async def test_precision_step_basis_leaves_other_matching_modes_unchanged(options):
+    """Recall, strict matching, and Jaccard keep their original denominators."""
+    inputs = {
+        "messages": [
+            {"role": "assistant", "tool_calls": [{"name": "search"}]},
+            {"role": "assistant", "tool_calls": [{"name": "summarize"}]},
+        ],
+        "reference_tool_calls": [[{"name": "search"}]],
+    }
+    default = await ToolCallStepSequenceMatchGrader(**options).aevaluate(**inputs)
+    opted_in = await ToolCallStepSequenceMatchGrader(precision_step_basis="predicted", **options).aevaluate(**inputs)
+    assert opted_in.score == default.score
 
 
 @pytest.mark.asyncio

@@ -38,10 +38,10 @@ class WeightedSumAggregator(BaseAggregator):
             **kwargs: Additional arguments (unused)
 
         Returns:
-            Aggregated result as a GraderResult object. This is a GraderScore when at
-            least one grader returned a finite score, and a GraderError when none did
-            (for example, when every grader failed), so that such samples are not
-            reported as a score of 0.0. Non-finite scores are reported as errors.
+            A GraderScore for samples with usable scores. If no grader returned a
+            finite score, or if positive weights were configured but none of those
+            graders returned a finite score, return a GraderError. Non-finite scores
+            are reported as errors.
         """
         if not grader_results:
             return GraderError(
@@ -99,11 +99,16 @@ class WeightedSumAggregator(BaseAggregator):
             elif "rank" in info:
                 reason_parts.append(f"{name}: rank {info['rank']}")
 
-        # Without any GraderScore there is nothing to weight. Report an error rather
-        # than a 0.0 score, which callers could not tell apart from a real zero.
+        error = None
         if not any("score" in info for info in component_scores.values()):
-            errors = [f"{name}: {info['error']}" for name, info in component_scores.items() if "error" in info]
             error = "No grader returned a score to aggregate"
+        elif any(weight > 0 for weight in weights.values()) and not any(
+            info.get("weight", 0.0) > 0 for info in component_scores.values()
+        ):
+            error = "No positively weighted grader returned a score to aggregate"
+
+        if error is not None:
+            errors = [f"{name}: {info['error']}" for name, info in component_scores.items() if "error" in info]
             if errors:
                 error += f" ({'; '.join(errors)})"
             return GraderError(

@@ -6,7 +6,7 @@ reference references, supporting both strict and loose matching modes.
 """
 import json
 from collections import Counter
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Literal, Set, Tuple
 
 from loguru import logger
 from scipy.optimize import linear_sum_assignment
@@ -49,6 +49,8 @@ class ToolCallStepSequenceMatchGrader(BaseGrader):
         use_jaccard_similarity: bool = True,
         metric_type: str = "recall",
         strategy: BaseEvaluationStrategy | None = None,
+        *,
+        precision_step_basis: Literal["reference", "predicted"] = "reference",
         **kwargs,
     ):
         """
@@ -59,8 +61,11 @@ class ToolCallStepSequenceMatchGrader(BaseGrader):
             use_jaccard_similarity: If True, use Jaccard similarity for loose mode (ignores step order)
             metric_type: Metric type for step matching when use_jaccard_similarity=False and strict_mode=False.
                 - "recall": average matched-tool fraction across reference steps (default)
-                - "precision": average matched-tool fraction across predicted steps
+                - "precision": use the fraction of predicted tools matched at each step
             strategy: Optional strategy for handling tool call matching
+            precision_step_basis: Steps to average for loose, non-Jaccard precision.
+                "reference" preserves the historical score. "predicted" counts extra
+                predicted steps as zero and excludes unattempted reference steps.
             kwargs: Additional keyword arguments for the BaseGrader class
         """
         super().__init__(
@@ -72,9 +77,12 @@ class ToolCallStepSequenceMatchGrader(BaseGrader):
         )
         if metric_type not in ("recall", "precision"):
             raise ValueError(f"metric_type must be 'recall' or 'precision', got '{metric_type}'")
+        if precision_step_basis not in ("reference", "predicted"):
+            raise ValueError(f"Unknown precision_step_basis: {precision_step_basis!r}")
         self.strict_mode = strict_mode
         self.use_jaccard_similarity = use_jaccard_similarity
         self.metric_type = metric_type
+        self.precision_step_basis = precision_step_basis
 
     def extract_predicted_tool_sequence(
         self,
@@ -245,7 +253,9 @@ class ToolCallStepSequenceMatchGrader(BaseGrader):
             return 1.0 if not predicted_tool_steps else 0.0
         total_score = 0.0
         scored_steps = (
-            predicted_tool_steps if not self.strict_mode and self.metric_type == "precision" else reference_tool_steps
+            predicted_tool_steps
+            if not self.strict_mode and self.metric_type == "precision" and self.precision_step_basis == "predicted"
+            else reference_tool_steps
         )
         for step_index in scored_steps:
             step_score = 0.0
