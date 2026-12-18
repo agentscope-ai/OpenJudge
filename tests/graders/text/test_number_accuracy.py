@@ -177,3 +177,43 @@ class TestNumberAccuracyGrader:
         assert result.score == 1 / 3
         assert result.metadata["correct_numbers"] == 1
         assert result.metadata["total_reference_response_numbers"] == 3
+
+
+@pytest.mark.unit
+class TestUnicodeMinus:
+    """U+2212 MINUS SIGN must be read as a sign, not as punctuation.
+
+    Text written for humans uses the typographic minus, so a reference answer
+    of "-5" and a response of "\u22125" are the same number. Before this was
+    handled the sign was dropped on extraction: the two forms scored 0.0
+    against each other, and a response of "5" scored 1.0 against a reference
+    of "\u22125" because both sides were read as +5.
+    """
+
+    async def test_unicode_minus_extracts_as_negative(self):
+        grader = NumberAccuracyGrader()
+        assert grader._extract_numbers("\u22125") == [-5.0]
+        assert grader._extract_numbers("the answer is \u22122.5") == [-2.5]
+
+    async def test_ascii_and_unicode_minus_are_the_same_number(self):
+        grader = NumberAccuracyGrader()
+
+        assert (await grader.aevaluate(response="-5", reference_response="\u22125")).score == 1.0
+        assert (await grader.aevaluate(response="\u22125", reference_response="-5")).score == 1.0
+        assert (await grader.aevaluate(response="\u22120.5", reference_response="-0.5")).score == 1.0
+
+    async def test_unicode_minus_does_not_pass_a_sign_flip(self):
+        grader = NumberAccuracyGrader()
+
+        assert (await grader.aevaluate(response="5", reference_response="\u22125")).score == 0.0
+        assert (await grader.aevaluate(response="\u22125", reference_response="5")).score == 0.0
+
+    async def test_unicode_minus_in_exponent(self):
+        grader = NumberAccuracyGrader()
+
+        assert (await grader.aevaluate(response="1e\u22123", reference_response="0.001")).score == 1.0
+        assert grader._extract_numbers("1e\u22123") == [0.001]
+
+    async def test_range_mode_still_splits_on_unicode_minus(self):
+        """parse_ranges keeps treating a digit-adjacent minus as a separator."""
+        assert NumberAccuracyGrader(parse_ranges=True)._extract_numbers("10\u221220") == [10.0, 20.0]

@@ -25,7 +25,7 @@ class PairwiseAnalysisResult(AnalysisResult):
     Attributes:
         win_rates: Win rate for each model (0.0 to 1.0)
         win_matrix: Win rate matrix where win_matrix[A][B] = how often A beats B
-        rankings: Model rankings sorted by win rate (descending)
+        rankings: Models with at least one valid comparison, sorted by descending win rate
         total_comparisons: Total number of pairwise comparisons
         best_model: Model with highest win rate
         worst_model: Model with lowest win rate
@@ -41,7 +41,7 @@ class PairwiseAnalysisResult(AnalysisResult):
     )
     rankings: List[Tuple[str, float]] = Field(
         default_factory=list,
-        description="Model rankings sorted by win rate",
+        description="Models with valid comparisons sorted by win rate",
     )
     total_comparisons: int = Field(default=0, description="Total number of pairwise comparisons")
     best_model: str = Field(default="", description="Model with highest win rate")
@@ -177,8 +177,12 @@ class PairwiseAnalyzer(BaseAnalyzer):
             for model in self.model_names
         }
 
-        # Sort by win rate (descending)
-        rankings = sorted(win_rates.items(), key=lambda x: x[1], reverse=True)
+        # Keep zero-win participants in the ranking, but exclude models with no comparisons.
+        rankings = sorted(
+            ((model, rate) for model, rate in win_rates.items() if any(comparison_counts[model].values())),
+            key=lambda item: item[1],
+            reverse=True,
+        )
 
         return PairwiseAnalysisResult(
             name=self.name,
