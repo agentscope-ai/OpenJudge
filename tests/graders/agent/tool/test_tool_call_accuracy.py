@@ -62,7 +62,11 @@ class TestToolCallAccuracyGraderUnit:
     async def test_response_calls_reach_judge_with_nested_arguments(self):
         """JSON key order and nested argument objects do not hide tool calls."""
         calls = [
-            {"name": "search", "arguments": {"filter": {"name": "category", "arguments": {"value": "books"}}}},
+            {
+                "id": "call1",
+                "name": "search",
+                "arguments": {"filter": {"name": "category", "arguments": {"value": "books"}}},
+            },
             {"arguments": {"query": "recent releases"}, "name": "search"},
             {"name": "lookup", "arguments": {"id": 42}},
         ]

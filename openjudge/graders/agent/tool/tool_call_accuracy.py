@@ -244,7 +244,7 @@ class ToolCallAccuracyGrader(LLMGrader):
             strategy=strategy,
         )
 
-        self._tool_call_pattern = re.compile(r'\{\s*"(?:name|arguments)"\s*:')
+        self._tool_call_pattern = re.compile(r'\{\s*"')
 
     def _parse_tools_from_response(
         self,
