@@ -470,6 +470,12 @@ Evaluates multi-step tool call sequences with step-by-step alignment against ref
 | `reference_tool_calls` | List[List[Dict[str, Any]]] | Yes | Ground truth reference tool sequence by steps |
 | `strict_mode` | bool | No | Match name + parameters (True) or name only (False), default: True |
 | `use_jaccard_similarity` | bool | No | Use Jaccard similarity ignoring order (True) or step-by-step (False), default: True |
+| `precision_step_basis` | str | No | Average over `"reference"` steps (default) or `"predicted"` steps in loose step-by-step precision |
+
+To use predicted-step precision, set `strict_mode=False`, `use_jaccard_similarity=False`,
+`metric_type="precision"`, and `precision_step_basis="predicted"`. Extra predicted
+steps contribute zero. Unattempted reference steps do not enter the average. The
+default reference-step basis preserves scores from earlier runs.
 
 **Scoring:**
 - **Strict mode with Jaccard**: Intersection over union of (tool_name, parameters) pairs. JSON object key order is ignored, including nested objects; array order remains significant.

@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 from loguru import logger
 
 from openjudge.evaluation_strategy import BaseEvaluationStrategy
-from openjudge.graders.base_grader import GraderMode, GraderScore
+from openjudge.graders.base_grader import GraderError, GraderMode, GraderScore
 from openjudge.graders.llm_grader import LLMGrader
 from openjudge.models.base_chat_model import BaseChatModel
 from openjudge.models.schema.oai.message import ChatMessage
@@ -250,7 +250,7 @@ class TrajectoryErrorRecoveryGrader(LLMGrader):
         messages: List[Dict[str, Any]],
         context: Optional[str] = None,
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate trajectory error recovery behavior.
 
@@ -260,6 +260,7 @@ class TrajectoryErrorRecoveryGrader(LLMGrader):
 
         Returns:
             GraderScore: Score indicating error recovery quality
+            GraderError: If the judge call fails
         """
         if not messages:
             return GraderScore(
@@ -277,6 +278,8 @@ class TrajectoryErrorRecoveryGrader(LLMGrader):
                 messages=formatted_messages,
                 context=context_str,
             )
+            if isinstance(result, GraderError):
+                return result
             score = result.score
             reason = result.reason
 
@@ -285,9 +288,10 @@ class TrajectoryErrorRecoveryGrader(LLMGrader):
 
         except Exception as e:
             logger.error(f"Error evaluating trajectory error recovery: {e}")
-            normalized_score = 0.0
-            score = 0.0
-            reason = f"Evaluation error: {str(e)}"
+            return GraderError(
+                name=self.name,
+                error=f"Evaluation error: {str(e)}",
+            )
 
         metadata = {
             "raw_score": score,

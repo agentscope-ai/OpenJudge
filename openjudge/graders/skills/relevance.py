@@ -385,7 +385,7 @@ class SkillRelevanceGrader(LLMGrader):
         instruction_body: str,
         script_contents: List[str],
         reference_contents: List[str],
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate how well an AI Agent Skill matches a given task description.
 
@@ -427,6 +427,8 @@ class SkillRelevanceGrader(LLMGrader):
                 skill_manifest=skill_manifest or "(none)",
                 instruction_body=instruction_body or "(none)",
             )
+            if isinstance(result, GraderError):
+                return result
             return GraderScore(
                 name=self.name,
                 score=result.score,

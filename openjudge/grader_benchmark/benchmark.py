@@ -8,11 +8,12 @@ evaluations against benchmark datasets with support for both pairwise
 """
 
 import json
+import math
 import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Type
+from typing import Any, Dict, List, Optional, Tuple, Type
 
 from openjudge.graders.base_grader import BaseGrader
 from openjudge.graders.schema import GraderError
@@ -20,7 +21,22 @@ from openjudge.graders.schema import GraderError
 
 @dataclass
 class BenchmarkResult:
-    """Result of a grader benchmark run."""
+    """Result of a grader benchmark run.
+
+    Attributes:
+        grader_name: Name of the evaluated grader.
+        model_name: Name of the judge model, empty for rule-based graders.
+        accuracy: ``correct / total``. Stays 0.0 when ``total`` is 0, so check ``status`` first.
+        correct: Number of samples judged correctly.
+        total: Number of samples that were scored and count toward ``accuracy``.
+        elapsed_seconds: Wall-clock duration of the run.
+        status: "success", "no_samples", "all_failed" (every attempted sample had a failed
+            grader call or an unusable score), "missing_api_key" or "load_error: ...".
+        results: One record per scored sample.
+        error_output: Messages of the failed grader calls, prefixed with the sample id.
+        failed: Number of samples left out of ``total`` because a grader call failed or
+            returned a score that is not a finite number (NaN or infinity).
+    """
 
     grader_name: str
     model_name: str
@@ -31,6 +47,7 @@ class BenchmarkResult:
     status: str = "pending"
     results: List[Dict[str, Any]] = field(default_factory=list)
     error_output: str = ""
+    failed: int = 0
 
 
 class GraderBenchmark:
@@ -167,6 +184,43 @@ class GraderBenchmark:
 
         return kwargs
 
+    @staticmethod
+    async def _score(grader: BaseGrader, inputs: dict) -> Tuple[Optional[float], Optional[str]]:
+        """Call the grader once and separate a score from a failed call.
+
+        Args:
+            grader: The grader instance.
+            inputs: Kwargs for the grader's aevaluate().
+
+        Returns:
+            ``(score, None)`` if the grader scored the inputs, ``(None, error)`` if it
+            raised, returned a GraderError or returned a score that is NaN or infinite.
+        """
+        try:
+            result = await grader.aevaluate(**inputs)
+            if isinstance(result, GraderError):
+                return None, result.error
+            if not math.isfinite(result.score):
+                return None, f"Score is not a finite number: {result.score}"
+            return result.score, None
+        except Exception as e:
+            return None, f"{type(e).__name__}: {e}"
+
+    @staticmethod
+    def _run_status(total: int, failed: int) -> str:
+        """Return the status of a finished run.
+
+        Args:
+            total: Number of scored samples.
+            failed: Number of samples with a failed grader call.
+
+        Returns:
+            "success" if anything was scored, otherwise "all_failed" or "no_samples".
+        """
+        if total > 0:
+            return "success"
+        return "all_failed" if failed > 0 else "no_samples"
+
     async def evaluate_pairwise(
         self,
         grader: BaseGrader,
@@ -174,6 +228,10 @@ class GraderBenchmark:
         verbose: bool = False,
     ) -> BenchmarkResult:
         """Run pairwise evaluation (chosen > rejected).
+
+        A sample that only has one side is checked against 0.5 instead. A sample
+        with a failed grader call or a non-finite score on either side is left out
+        of the accuracy and counted once in ``failed``.
 
         Args:
             grader: The grader instance.
@@ -186,32 +244,33 @@ class GraderBenchmark:
         start_time = time.time()
         correct_count = 0
         total_count = 0
+        failed_count = 0
         results = []
+        errors = []
 
         for i, sample in enumerate(dataset):
-            chosen_inputs = self.extract_inputs(sample, "chosen")
-            rejected_inputs = self.extract_inputs(sample, "rejected")
+            scores: Dict[str, Optional[float]] = {"chosen": None, "rejected": None}
+            sample_errors = []
 
-            chosen_score = None
-            rejected_score = None
-
-            if chosen_inputs is not None:
-                try:
-                    result = await grader.aevaluate(**chosen_inputs)
-                    if not isinstance(result, GraderError):
-                        chosen_score = result.score
-                except Exception as e:
+            for side, other in (("chosen", "rejected"), ("rejected", "chosen")):
+                inputs = self.extract_inputs(sample, side)
+                if inputs is None:
+                    continue
+                scores[side], error = await self._score(grader, inputs)
+                # A side missing from a one-sided sample is not a failed grader call
+                one_sided = sample.get(side) is None and sample.get(other) is not None
+                if error is not None and not one_sided:
+                    sample_errors.append(f"[{sample.get('id', i)}] {side}: {error}")
                     if verbose:
-                        print(f"  [{i + 1}] Error evaluating chosen: {e}")
+                        print(f"  [{i + 1}] Error evaluating {side}: {error}")
 
-            if rejected_inputs is not None:
-                try:
-                    result = await grader.aevaluate(**rejected_inputs)
-                    if not isinstance(result, GraderError):
-                        rejected_score = result.score
-                except Exception as e:
-                    if verbose:
-                        print(f"  [{i + 1}] Error evaluating rejected: {e}")
+            if sample_errors:
+                failed_count += 1
+                errors.extend(sample_errors)
+                continue
+
+            chosen_score = scores["chosen"]
+            rejected_score = scores["rejected"]
 
             # Determine correctness
             if chosen_score is not None and rejected_score is not None:
@@ -254,8 +313,10 @@ class GraderBenchmark:
             correct=correct_count,
             total=total_count,
             elapsed_seconds=elapsed,
-            status="success" if total_count > 0 else "no_samples",
+            status=self._run_status(total_count, failed_count),
             results=results,
+            error_output="\n".join(errors),
+            failed=failed_count,
         )
 
     async def evaluate_pointwise(
@@ -270,6 +331,8 @@ class GraderBenchmark:
         For each sample, checks if the grader score meets the expected
         threshold. The expected direction (above/below) is determined
         by the sample's "expected" field or defaults to above threshold.
+        A sample whose grader call failed or returned a non-finite score is left
+        out of the accuracy and counted in ``failed``.
 
         Args:
             grader: The grader instance.
@@ -283,7 +346,9 @@ class GraderBenchmark:
         start_time = time.time()
         correct_count = 0
         total_count = 0
+        failed_count = 0
         results = []
+        errors = []
 
         for i, sample in enumerate(dataset):
             # Try extracting from chosen side first, then directly
@@ -295,12 +360,12 @@ class GraderBenchmark:
             if not inputs:
                 continue
 
-            try:
-                result = await grader.aevaluate(**inputs)
-                if isinstance(result, GraderError):
-                    continue
-                score = result.score
-            except Exception:
+            score, error = await self._score(grader, inputs)
+            if error is not None:
+                failed_count += 1
+                errors.append(f"[{sample.get('id', i)}] {error}")
+                if verbose:
+                    print(f"  [{i + 1}] Error: {error}")
                 continue
 
             # Determine expected direction
@@ -336,8 +401,10 @@ class GraderBenchmark:
             correct=correct_count,
             total=total_count,
             elapsed_seconds=elapsed,
-            status="success" if total_count > 0 else "no_samples",
+            status=self._run_status(total_count, failed_count),
             results=results,
+            error_output="\n".join(errors),
+            failed=failed_count,
         )
 
     async def evaluate(
@@ -411,7 +478,10 @@ class GraderBenchmark:
         print(f"Model: {model_name or 'N/A (rule-based)'}")
         print(f"Samples: {result.total}")
         print(f"Correct: {result.correct}")
-        print(f"{'Pairwise' if self.eval_mode == 'pairwise' else 'Pointwise'} Accuracy: {result.accuracy:.2%}")
+        accuracy = f"{result.accuracy:.2%}" if result.total > 0 else "N/A"
+        print(f"{'Pairwise' if self.eval_mode == 'pairwise' else 'Pointwise'} Accuracy: {accuracy}")
+        if result.failed:
+            print(f"Failed: {result.failed} (grader call failed or score not finite, not counted in the accuracy)")
         print(f"{'=' * 60}")
 
         return result
@@ -432,3 +502,8 @@ class GraderBenchmark:
                 elif "score" in r:
                     print(f" - score={r['score']}", end="")
                 print()
+
+        if result.failed:
+            print(f"\nFailed samples, not counted in the accuracy ({result.failed}):")
+            for line in result.error_output.splitlines():
+                print(f"  {line}")

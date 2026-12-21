@@ -271,7 +271,7 @@ class TopicSwitchGrader(LLMGrader):
         response: str | Dict[str, Any],
         history: List[Dict[str, Any]],
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate topic switch handling of the assistant's response.
 
@@ -302,6 +302,8 @@ class TopicSwitchGrader(LLMGrader):
                 history=history_str,
                 **kwargs,
             )
+            if isinstance(result, GraderError):
+                return result
 
             metadata = {
                 "history_turns": len(history),

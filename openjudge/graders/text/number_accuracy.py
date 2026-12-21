@@ -50,6 +50,7 @@ class NumberAccuracyGrader(BaseGrader):
         strategy: BaseEvaluationStrategy | None = None,
         *,
         parse_ranges: bool = False,
+        parse_grouped_numbers: bool = False,
         **kwargs: Any,
     ) -> None:
         """
@@ -60,6 +61,8 @@ class NumberAccuracyGrader(BaseGrader):
             strategy: The evaluation strategy to use. Defaults to DirectEvaluationStrategy.
             parse_ranges: Treat a hyphen immediately after a digit as a separator.
                 Defaults to False, preserving minus signs in expressions such as 5-3.
+            parse_grouped_numbers: Treat comma-separated thousands as one number.
+                Defaults to False, so compact lists such as [1,200] contain two numbers.
             **kwargs: Additional keyword arguments passed to BaseGrader.
 
         Example:
@@ -77,22 +80,22 @@ class NumberAccuracyGrader(BaseGrader):
         self.parse_ranges = parse_ranges
         # Only the opt-in range mode treats digit-adjacent hyphens as separators.
         optional_minus = r"(?:(?<!\d)[-\u2212])?" if parse_ranges else r"[-\u2212]?"
-        self._number_pattern = re.compile(optional_minus + r"(?:\d+\.?\d*|\.\d+)(?:[eE][-+\u2212]?\d+)?")
+        integer = r"(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)" if parse_grouped_numbers else r"\d+"
+        self._number_pattern = re.compile(optional_minus + rf"(?:{integer}\.?\d*|\.\d+)(?:[eE][-+\u2212]?\d+)?")
 
     @staticmethod
-    def _to_ascii_minus(token: str) -> str:
-        """Return *token* with Unicode minus signs spelled as an ASCII hyphen.
+    def _normalize_number(token: str) -> str:
+        """Normalize a matched numeric token for float and Decimal parsing.
 
-        Text written for humans uses U+2212 MINUS SIGN rather than the ASCII
-        hyphen, and ``float``/``Decimal`` only accept the ASCII one.
+        Remove digit grouping and replace Unicode minus signs with ASCII hyphens.
 
         Args:
             token: A numeric token as matched by the number pattern.
 
         Returns:
-            The same token with U+2212 replaced by ``-``.
+            An equivalent numeric token accepted by float and Decimal.
         """
-        return token.replace("\u2212", "-")
+        return token.replace(",", "").replace("\u2212", "-")
 
     def _extract_numbers(self, text: str) -> List[float]:
         """
@@ -113,7 +116,7 @@ class NumberAccuracyGrader(BaseGrader):
             [3.14, 42.0]
         """
         numbers = self._number_pattern.findall(text)
-        return [float(self._to_ascii_minus(n)) for n in numbers if n]
+        return [float(self._normalize_number(n)) for n in numbers if n]
 
     def _within_tolerance(self, response: str, reference: str) -> bool:
         """Compare original numeric tokens without rounding them to floats.
@@ -126,8 +129,8 @@ class NumberAccuracyGrader(BaseGrader):
             Whether the absolute difference is at most the configured tolerance.
         """
         tolerance = Decimal(str(self.tolerance))
-        response = self._to_ascii_minus(response)
-        reference = self._to_ascii_minus(reference)
+        response = self._normalize_number(response)
+        reference = self._normalize_number(reference)
         if not tolerance.is_finite():
             return abs(float(response) - float(reference)) <= self.tolerance
 

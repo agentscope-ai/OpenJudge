@@ -12,7 +12,7 @@ from loguru import logger
 
 from openjudge.evaluation_strategy import BaseEvaluationStrategy
 from openjudge.graders.agent.utils import format_history
-from openjudge.graders.base_grader import GraderMode, GraderScore
+from openjudge.graders.base_grader import GraderError, GraderMode, GraderScore
 from openjudge.graders.llm_grader import LLMGrader
 from openjudge.models.base_chat_model import BaseChatModel
 from openjudge.models.schema.oai.message import ChatMessage
@@ -215,7 +215,7 @@ class ReflectionAccuracyGrader(LLMGrader):
         history: Optional[List[Dict[str, Any]]] = None,
         context: Optional[str] = None,
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate reflection accuracy
 
@@ -228,6 +228,7 @@ class ReflectionAccuracyGrader(LLMGrader):
 
         Returns:
             GraderScore: Score with binary value (1.0 = accurate, 0.0 = inaccurate)
+            GraderError: If the judge call fails
 
         Example:
             >>> result = await grader.aevaluate(
@@ -249,6 +250,8 @@ class ReflectionAccuracyGrader(LLMGrader):
                 history=history_str,
                 context=context_str,
             )
+            if isinstance(result, GraderError):
+                return result
             score = result.score
             reason = result.reason
 
@@ -257,9 +260,10 @@ class ReflectionAccuracyGrader(LLMGrader):
 
         except Exception as e:
             logger.error(f"Error evaluating reflection accuracy: {e}")
-            normalized_score = 0.0
-            score = 0.0
-            reason = f"Evaluation error: {str(e)}"
+            return GraderError(
+                name=self.name,
+                error=f"Evaluation error: {str(e)}",
+            )
 
         # Prepare metadata
         metadata = {

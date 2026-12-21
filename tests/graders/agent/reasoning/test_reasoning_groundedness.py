@@ -25,6 +25,7 @@ from openjudge.graders.agent.reasoning.reasoning_groundedness import (
     DEFAULT_REASONING_GROUNDEDNESS_TEMPLATE,
     ReasoningGroundednessGrader,
 )
+from openjudge.graders.schema import GraderError
 from openjudge.models.schema.prompt_template import LanguageEnum
 
 
@@ -268,9 +269,8 @@ class TestReasoningGroundednessGraderUnit:
                 reasoning="Some reasoning",
             )
 
-            assert result.score == 0.0
-            assert "Evaluation error: API Error" in result.reason
-            assert result.metadata["raw_score"] == 0.0
+            assert isinstance(result, GraderError)
+            assert result.error == "Evaluation error: API Error"
 
     @pytest.mark.asyncio
     async def test_hallucinated_details(self):

@@ -310,7 +310,7 @@ class InstructionFollowingGrader(LLMGrader):
         response: str,
         query: str = "",
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate instruction following in response
 
@@ -335,6 +335,8 @@ class InstructionFollowingGrader(LLMGrader):
                 response=response,
                 query=query,
             )
+            if isinstance(result, GraderError):
+                return result
             return GraderScore(
                 name=self.name,
                 score=result.score,

@@ -620,6 +620,8 @@ class TrajectoryComprehensiveGrader(LLMGrader):
                 messages=trajectory_messages,
                 response=final_answer,
             )
+            if isinstance(result, GraderError):
+                return result
 
             # Determine resolution status using the specified threshold
             is_resolved = result.score >= self.resolution_threshold

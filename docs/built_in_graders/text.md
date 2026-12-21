@@ -419,6 +419,9 @@ For example, `NumberAccuracyGrader(parse_ranges=True)` scores `10-20` against
 `10 to 20` as `1.0`. This mode also treats `5-3` like `5+3`, so leave it disabled
 when minus signs distinguish the expressions being evaluated.
 
+Use `parse_grouped_numbers=True` for numbers written with thousands separators,
+such as `1,200.50`. By default a compact list such as `[1,200]` contains two numbers.
+
 **When to use:**
 - Math calculation verification
 - Data report accuracy
@@ -433,6 +436,7 @@ when minus signs distinguish the expressions being evaluated.
 | `reference_response` | str | Yes | Reference answer text |
 | `tolerance` | float | No | Numerical tolerance (default 1e-6) |
 | `parse_ranges` | bool | No | Treat digit-adjacent hyphens as separators (default `False`) |
+| `parse_grouped_numbers` | bool | No | Treat comma-separated thousands as one number (default `False`) |
 
 **Scoring:**
 - Score range: `0.0` - `1.0`

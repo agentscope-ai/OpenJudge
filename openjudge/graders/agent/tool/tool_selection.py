@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Union
 from loguru import logger
 
 from openjudge.evaluation_strategy import BaseEvaluationStrategy
-from openjudge.graders.base_grader import GraderMode, GraderScore
+from openjudge.graders.base_grader import GraderError, GraderMode, GraderScore
 from openjudge.graders.llm_grader import LLMGrader
 from openjudge.models.base_chat_model import BaseChatModel
 from openjudge.models.schema.oai.message import ChatMessage
@@ -231,7 +231,7 @@ class ToolSelectionGrader(LLMGrader):
         tool_definitions: Union[Dict[str, Any], List[Dict[str, Any]]],
         tool_calls: Union[Dict[str, Any], List[Dict[str, Any]]],
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate tool selection
 
@@ -245,6 +245,7 @@ class ToolSelectionGrader(LLMGrader):
 
         Returns:
             GraderScore: Score from 1 to 5 indicating tool selection quality
+            GraderError: If the judge call fails
 
         Example:
             >>> conversation = [
@@ -288,13 +289,17 @@ class ToolSelectionGrader(LLMGrader):
                 available_tools=available_tools,
                 selected_tools=selected_tools,
             )
+            if isinstance(result, GraderError):
+                return result
             score = result.score
             reason = result.reason
 
         except Exception as e:
             logger.error(f"Error evaluating tool selection: {e}")
-            score = 0.0
-            reason = f"Evaluation error: {str(e)}"
+            return GraderError(
+                name=self.name,
+                error=f"Evaluation error: {str(e)}",
+            )
 
         # Prepare metadata
         metadata = {

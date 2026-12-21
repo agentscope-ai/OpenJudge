@@ -6,7 +6,7 @@ reference references, supporting both strict and loose matching modes.
 """
 import json
 from collections import Counter
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Literal, Set, Tuple
 
 from loguru import logger
 from scipy.optimize import linear_sum_assignment
@@ -49,6 +49,8 @@ class ToolCallStepSequenceMatchGrader(BaseGrader):
         use_jaccard_similarity: bool = True,
         metric_type: str = "recall",
         strategy: BaseEvaluationStrategy | None = None,
+        *,
+        precision_step_basis: Literal["reference", "predicted"] = "reference",
         **kwargs,
     ):
         """
@@ -58,9 +60,12 @@ class ToolCallStepSequenceMatchGrader(BaseGrader):
             strict_mode: If True, matches both tool_call name and arguments; if False, only matches tool_call name
             use_jaccard_similarity: If True, use Jaccard similarity for loose mode (ignores step order)
             metric_type: Metric type for step matching when use_jaccard_similarity=False and strict_mode=False.
-                - "recall": matched_count / reference_count (default)
-                - "precision": matched_count / predicted_count
+                - "recall": average matched-tool fraction across reference steps (default)
+                - "precision": use the fraction of predicted tools matched at each step
             strategy: Optional strategy for handling tool call matching
+            precision_step_basis: Steps to average for loose, non-Jaccard precision.
+                "reference" preserves the historical score. "predicted" counts extra
+                predicted steps as zero and excludes unattempted reference steps.
             kwargs: Additional keyword arguments for the BaseGrader class
         """
         super().__init__(
@@ -72,9 +77,12 @@ class ToolCallStepSequenceMatchGrader(BaseGrader):
         )
         if metric_type not in ("recall", "precision"):
             raise ValueError(f"metric_type must be 'recall' or 'precision', got '{metric_type}'")
+        if precision_step_basis not in ("reference", "predicted"):
+            raise ValueError(f"Unknown precision_step_basis: {precision_step_basis!r}")
         self.strict_mode = strict_mode
         self.use_jaccard_similarity = use_jaccard_similarity
         self.metric_type = metric_type
+        self.precision_step_basis = precision_step_basis
 
     def extract_predicted_tool_sequence(
         self,
@@ -244,13 +252,16 @@ class ToolCallStepSequenceMatchGrader(BaseGrader):
         if not reference_tool_steps:
             return 1.0 if not predicted_tool_steps else 0.0
         total_score = 0.0
-        total_steps = len(reference_tool_steps)
-        # Iterate through each step in reference_tool_steps
-        for step_index, reference_tools in reference_tool_steps.items():
+        scored_steps = (
+            predicted_tool_steps
+            if not self.strict_mode and self.metric_type == "precision" and self.precision_step_basis == "predicted"
+            else reference_tool_steps
+        )
+        for step_index in scored_steps:
             step_score = 0.0
-            # Check if model has the corresponding step
-            if step_index in predicted_tool_steps:
-                predicted_tools = predicted_tool_steps[step_index]
+            reference_tools = reference_tool_steps.get(step_index)
+            predicted_tools = predicted_tool_steps.get(step_index)
+            if reference_tools is not None and predicted_tools is not None:
                 # Extract tool names
                 gt_tool_names = [tool.get("name", "") for tool in reference_tools]
                 pred_tool_names = [tool.get("name", "") for tool in predicted_tools]
@@ -292,10 +303,8 @@ class ToolCallStepSequenceMatchGrader(BaseGrader):
                             step_score = matched_count / len(pred_tool_names)
                         else:
                             step_score = 0.0 if len(gt_tool_names) > 0 else 1.0
-            else:
-                step_score = 0.0  # No matching step in model
             total_score += step_score
-        return total_score / total_steps if total_steps > 0 else 0.0
+        return total_score / len(scored_steps) if scored_steps else 0.0
 
     def calculate_jaccard_similarity_score(
         self,

@@ -27,6 +27,7 @@ import pytest
 from openjudge.graders.agent.trajectory.trajectory_error_recovery import (
     TrajectoryErrorRecoveryGrader,
 )
+from openjudge.graders.schema import GraderError
 from openjudge.models.openai_chat_model import OpenAIChatModel
 from openjudge.models.schema.prompt_template import LanguageEnum
 
@@ -192,8 +193,8 @@ class TestTrajectoryErrorRecoveryGraderUnit:
 
             result = await grader.aevaluate(messages=messages)
 
-            assert result.score == 0.0
-            assert "error" in result.reason.lower() or "Error" in result.reason
+            assert isinstance(result, GraderError)
+            assert result.error == "Evaluation error: API Error"
 
     @pytest.mark.asyncio
     async def test_with_context(self):

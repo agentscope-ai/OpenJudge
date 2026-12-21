@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Union
 from loguru import logger
 
 from openjudge.evaluation_strategy import BaseEvaluationStrategy
-from openjudge.graders.base_grader import GraderMode, GraderScore
+from openjudge.graders.base_grader import GraderError, GraderMode, GraderScore
 from openjudge.graders.llm_grader import LLMGrader
 from openjudge.models.base_chat_model import BaseChatModel
 from openjudge.models.schema.oai.message import ChatMessage
@@ -268,7 +268,7 @@ class ToolCallSuccessGrader(LLMGrader):
         tool_calls: Union[Dict[str, Any], List[Dict[str, Any]]],
         tool_responses: Union[str, List[str]],
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate tool call success
 
@@ -285,6 +285,7 @@ class ToolCallSuccessGrader(LLMGrader):
 
         Returns:
             GraderScore: Score of 1.0 for success or 0.0 for failure
+            GraderError: If the judge call fails
 
         Example:
             >>> tool_defs = [{"name": "calculator", "description": "Performs calculations"}]
@@ -315,6 +316,8 @@ class ToolCallSuccessGrader(LLMGrader):
                 tool_definitions=json.dumps(tool_definitions, indent=2),
                 tool_responses=json.dumps(tool_responses, indent=2),
             )
+            if isinstance(result, GraderError):
+                return result
             score = result.score
             reason = result.reason
 
@@ -323,9 +326,10 @@ class ToolCallSuccessGrader(LLMGrader):
 
         except Exception as e:
             logger.error(f"Error evaluating tool call success check: {e}")
-            normalized_score = 0.0
-            score = 0.0
-            reason = f"Evaluation error: {str(e)}"
+            return GraderError(
+                name=self.name,
+                error=f"Evaluation error: {str(e)}",
+            )
 
         # Prepare metadata
         metadata = {

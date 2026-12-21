@@ -335,7 +335,7 @@ class CodeBugDetectionGrader(LLMGrader):
         query: str,
         response: str,
         **kwargs,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate code for potential bugs.
 
@@ -360,6 +360,8 @@ class CodeBugDetectionGrader(LLMGrader):
                 query=query,
                 response=response,
             )
+            if isinstance(result, GraderError):
+                return result
             return GraderScore(
                 name=self.name,
                 score=result.score,
