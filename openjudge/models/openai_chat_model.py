@@ -445,7 +445,7 @@ class OpenAIChatModel(BaseChatModel):
             raise
         except Exception as e:
             logger.warning(f"Error during streaming: {e}")
-            # Even if streaming has issues, we try to yield a final response with accumulated content
+            raise
 
         if tool_calls and (
             not stream_exhausted or getattr(last_chunk.choices[0], "finish_reason", None) not in {"tool_calls", "stop"}
@@ -467,6 +467,8 @@ class OpenAIChatModel(BaseChatModel):
 
                 # Parse structured output if needed
                 if structured_model:
+                    if getattr(final_choice, "finish_reason", None) != "stop":
+                        raise ValueError("Structured response stream did not finish successfully.")
                     try:
                         # Try to parse the full content as structured output
                         parsed = repair_and_load_json(full_content)
@@ -491,3 +493,5 @@ class OpenAIChatModel(BaseChatModel):
                         )
 
                 yield final_response
+        else:
+            raise ValueError("No choices found in the streamed response.")
