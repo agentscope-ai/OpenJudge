@@ -102,6 +102,17 @@ class StringMatchGrader(BaseGrader):
         ...     algorithm="contains_all",
         ...     substrings=["cat", "mat"]
         ... )
+
+    Note:
+        An ``algorithm`` key in the evaluated data overrides the one given at
+        construction. With ``GradingRunner`` and no mapper, the whole data row is
+        forwarded to the grader, so a dataset column named ``algorithm`` (for
+        example one that describes the evaluated system) is picked up as the
+        override. Pass a mapper to select only the text inputs::
+
+            runner = GradingRunner(
+                {"match": (StringMatchGrader(), {"reference_response": "reference", "response": "output"})},
+            )
     """
 
     def __init__(
@@ -162,10 +173,16 @@ class StringMatchGrader(BaseGrader):
             ValueError: If algorithm is not supported
         """
         # Get compute function
-        compute_fn = COMPUTE_FUNCTIONS[self.algorithm]
+        algorithm = kwargs.pop("algorithm", self.algorithm)
+        if algorithm not in COMPUTE_FUNCTIONS:
+            raise ValueError(
+                f"Unknown algorithm '{algorithm}'. "
+                f"Supported algorithms: {', '.join(sorted(COMPUTE_FUNCTIONS.keys()))}",
+            )
+        compute_fn = COMPUTE_FUNCTIONS[algorithm]
 
         # Build params: default algorithm params -> init config -> kwargs override
-        params = {**DEFAULT_PARAMS.get(self.algorithm, {})}
+        params = {**DEFAULT_PARAMS.get(algorithm, {})}
 
         # Apply init-level configuration if applicable to the algorithm
         if "case_sensitive" in params and "case_sensitive" not in kwargs:
@@ -190,13 +207,13 @@ class StringMatchGrader(BaseGrader):
             )
 
         # Format reason based on algorithm
-        reason = self._format_reason(self.algorithm, score, details)
+        reason = self._format_reason(algorithm, score, details)
 
         return GraderScore(
             name=self.name,
             score=score,
             reason=reason,
-            metadata={**details, "algorithm": self.algorithm},
+            metadata={**details, "algorithm": algorithm},
         )
 
     def _format_reason(
