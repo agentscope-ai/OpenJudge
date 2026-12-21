@@ -66,15 +66,22 @@ async def _gather_grading_tasks(
 
         results: List[Any] = [None] * total
         queued = enumerate(coroutines)
+        stopping = asyncio.Event()
 
         async def grade_next() -> None:
             for index, coroutine in queued:
                 # Match eager scheduling's fresh task context for each sample.
                 results[index] = await asyncio.create_task(coroutine)
+                # A sample may handle cancellation and still return a result.
+                if stopping.is_set():
+                    return
                 if show_progress:
                     progress.update()
 
-        await _gather_with_cleanup(*(grade_next() for _ in range(min(total, worker_limit))))
+        await _gather_with_cleanup(
+            *(grade_next() for _ in range(min(total, worker_limit))),
+            on_abort=stopping.set,
+        )
         return results
 
 

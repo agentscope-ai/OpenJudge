@@ -156,3 +156,57 @@ async def test_default_runner_isolates_context_between_grades() -> None:
     assert [grade.reason for grade in result["local"]] == ["caller", "caller", "caller"]
     assert [grade.score for grade in result["local"]] == [0.0, 1.0, 2.0]
     assert trace.get() == "caller"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [1, 2])
+@pytest.mark.parametrize("raise_during_cleanup", [False, True])
+async def test_cancelled_runner_does_not_start_queued_grades(limit: int, raise_during_cleanup: bool) -> None:
+    """Cancellation drains active grades even when they return a fallback or raise."""
+    started = []
+    cleaned = []
+    active = asyncio.Event()
+    cleaning = asyncio.Event()
+    unblock = asyncio.Event()
+    finish_cleanup = asyncio.Event()
+    cancelling = 0
+
+    async def grade(index: int) -> GraderScore:
+        nonlocal cancelling
+        started.append(index)
+        if len(started) == limit:
+            active.set()
+        if index < limit:
+            try:
+                await unblock.wait()
+            except asyncio.CancelledError:
+                cancelling += 1
+                if cancelling == limit:
+                    cleaning.set()
+                await finish_cleanup.wait()
+                cleaned.append(index)
+                if raise_during_cleanup:
+                    raise RuntimeError("cleanup failed") from None
+        return GraderScore(name="local", score=float(index), reason="Local grade")
+
+    runner = GradingRunner({"local": FunctionGrader(grade, name="local")}, max_concurrency=limit, show_progress=False)
+    cases = [{"index": index} for index in range(8)]
+    run = asyncio.create_task(runner.arun(cases))
+    try:
+        await asyncio.wait_for(active.wait(), timeout=2)
+        run.cancel()
+        await asyncio.wait_for(cleaning.wait(), timeout=2)
+        assert not run.done()
+        finish_cleanup.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(run, timeout=2)
+        assert sorted(started) == sorted(cleaned) == list(range(limit))
+    finally:
+        unblock.set()
+        finish_cleanup.set()
+        if not run.done():
+            run.cancel()
+        await asyncio.gather(run, return_exceptions=True)
+
+    results = await asyncio.wait_for(runner.arun(cases), timeout=2)
+    assert [result.score for result in results["local"]] == [float(index) for index in range(8)]

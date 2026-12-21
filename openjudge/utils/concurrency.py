@@ -11,12 +11,17 @@ from typing import Any, Awaitable, Callable, Coroutine, TypeVar
 T = TypeVar("T")
 
 
-async def _gather_with_cleanup(*coroutines: Awaitable[T], on_complete: Callable[[], Any] | None = None) -> list[T]:
+async def _gather_with_cleanup(
+    *coroutines: Awaitable[T],
+    on_complete: Callable[[], Any] | None = None,
+    on_abort: Callable[[], None] | None = None,
+) -> list[T]:
     """Gather owned operations in order, cancelling and draining siblings on failure.
 
     Args:
         *coroutines: Operations whose lifetime belongs to this call.
         on_complete: Optional callback invoked once for each completed operation.
+        on_abort: Optional callback invoked before cancelling unfinished operations.
 
     Returns:
         Results in the same order as the supplied operations.
@@ -30,6 +35,8 @@ async def _gather_with_cleanup(*coroutines: Awaitable[T], on_complete: Callable[
         # This scope owns cancellation, including while children perform async cleanup.
         return await asyncio.shield(group)
     except BaseException:
+        if on_abort is not None:
+            on_abort()
         for task in tasks:
             if not task.done():
                 task.cancel()
