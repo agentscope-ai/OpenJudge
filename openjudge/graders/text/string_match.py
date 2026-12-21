@@ -102,6 +102,17 @@ class StringMatchGrader(BaseGrader):
         ...     algorithm="contains_all",
         ...     substrings=["cat", "mat"]
         ... )
+
+    Note:
+        An ``algorithm`` key in the evaluated data overrides the one given at
+        construction. With ``GradingRunner`` and no mapper, the whole data row is
+        forwarded to the grader, so a dataset column named ``algorithm`` (for
+        example one that describes the evaluated system) is picked up as the
+        override. Pass a mapper to select only the text inputs::
+
+            runner = GradingRunner(
+                {"match": (StringMatchGrader(), {"reference_response": "reference", "response": "output"})},
+            )
     """
 
     def __init__(

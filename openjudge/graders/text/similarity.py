@@ -107,7 +107,7 @@ class SimilarityGrader(BaseGrader):
         >>> # Use BLEU algorithm
         >>> result = await grader.aevaluate(
         ...     reference_response="the cat is on the mat",
-        ...     candidate="the cat is on the mat",
+        ...     response="the cat is on the mat",
         ...     algorithm="bleu",
         ...     max_ngram_order=4
         ... )
@@ -115,17 +115,28 @@ class SimilarityGrader(BaseGrader):
         >>> # Use ROUGE algorithm
         >>> result = await grader.aevaluate(
         ...     reference_response="the cat is on the mat",
-        ...     candidate="the cat is on the mat",
+        ...     response="the cat is on the mat",
         ...     algorithm="rouge1"
         ... )
         >>>
         >>> # Use F1 Score algorithm with override
         >>> result = await grader.aevaluate(
         ...     reference_response="hello world",
-        ...     candidate="hello world",
+        ...     response="hello world",
         ...     algorithm="f1_score",
         ...     normalize=False  # override init setting
         ... )
+
+    Note:
+        An ``algorithm`` key in the evaluated data overrides the one given at
+        construction. With ``GradingRunner`` and no mapper, the whole data row is
+        forwarded to the grader, so a dataset column named ``algorithm`` (for
+        example one that describes the evaluated system) is picked up as the
+        override. Pass a mapper to select only the text inputs::
+
+            runner = GradingRunner(
+                {"similarity": (SimilarityGrader(), {"reference_response": "reference", "response": "output"})},
+            )
     """
 
     def __init__(
