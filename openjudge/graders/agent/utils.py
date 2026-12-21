@@ -11,6 +11,8 @@ from loguru import logger
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
+from openjudge.models.schema.oai.message import ChatMessage
+
 
 def extract_action_observation_pairs(
     messages: List[Dict[str, Any]],
@@ -25,7 +27,7 @@ def extract_action_observation_pairs(
     Returns:
         List of tuples where each tuple contains (action, observation)
         - action: Dict representing the tool call made by the agent
-        - observation: String containing the result/response from the tool
+        - observation: Tool result text, with text parts concatenated in order
     Raises:
         ValueError: If tool_call_id is provided but not found in pending actions,
                    or if there's a mismatch between tool calls and responses
@@ -57,6 +59,8 @@ def extract_action_observation_pairs(
                     # Fallback for tool calls without ID
                     pending_actions_no_id.append(tool_call)
         elif role in ("function", "tool"):
+            if isinstance(content, list):
+                content = ChatMessage(content=content).get_text_content()
             # Match function/tool response with corresponding tool call using tool_call_id
             tool_call_id = message.get("tool_call_id")
 
