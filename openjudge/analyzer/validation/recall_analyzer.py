@@ -133,7 +133,9 @@ class RecallAnalyzer(BaseValidationAnalyzer):
             >>> print(f"Recall: {result.recall:.2f}")
             Recall: 1.00
         """
-        if not dataset or not grader_results:
+        self._validate_alignment(dataset, grader_results)
+
+        if not dataset:
             logger.warning(
                 "No data or grader results provided for recall calculation",
             )
@@ -145,7 +147,6 @@ class RecallAnalyzer(BaseValidationAnalyzer):
                 },
             )
 
-        self._validate_alignment(dataset, grader_results)
         valid_results = 0
 
         # Counters for true positives and false negatives

@@ -132,7 +132,9 @@ class FalseNegativeAnalyzer(BaseValidationAnalyzer):
             >>> print(f"False Negative Rate: {result.false_negative_rate:.2f}")
             False Negative Rate: 0.00
         """
-        if not dataset or not grader_results:
+        self._validate_alignment(dataset, grader_results)
+
+        if not dataset:
             logger.warning(
                 "No data or grader results provided for false negative rate calculation",
             )
@@ -144,7 +146,6 @@ class FalseNegativeAnalyzer(BaseValidationAnalyzer):
                 },
             )
 
-        self._validate_alignment(dataset, grader_results)
         valid_results = 0
 
         # Counters for false negatives and true positives

@@ -141,7 +141,9 @@ class F1ScoreAnalyzer(BaseValidationAnalyzer):
             >>> print(f"F1 Score: {result.f1_score:.3f}")
             F1 Score: 0.667
         """
-        if not dataset or not grader_results:
+        self._validate_alignment(dataset, grader_results)
+
+        if not dataset:
             logger.warning(
                 "No data or grader results provided for F1 score calculation",
             )
@@ -155,7 +157,6 @@ class F1ScoreAnalyzer(BaseValidationAnalyzer):
                 },
             )
 
-        self._validate_alignment(dataset, grader_results)
         valid_results = 0
 
         # Counters for TP, FP, FN
