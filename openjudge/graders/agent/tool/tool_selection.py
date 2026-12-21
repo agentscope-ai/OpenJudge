@@ -289,6 +289,8 @@ class ToolSelectionGrader(LLMGrader):
                 available_tools=available_tools,
                 selected_tools=selected_tools,
             )
+            if isinstance(result, GraderError):
+                return result
             score = result.score
             reason = result.reason
 

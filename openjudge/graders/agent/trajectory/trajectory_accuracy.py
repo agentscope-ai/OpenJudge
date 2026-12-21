@@ -322,6 +322,8 @@ class TrajectoryAccuracyGrader(LLMGrader):
             result = await super()._aevaluate(
                 messages=formatted_messages,
             )
+            if isinstance(result, GraderError):
+                return result
             score = max(1.0, min(3.0, result.score))
             reason = result.reason
         except Exception as e:

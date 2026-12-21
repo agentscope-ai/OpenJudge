@@ -301,7 +301,7 @@ class HallucinationGrader(LLMGrader):
         context: str = "",
         reference_response: str = "",
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate hallucination in response
 
@@ -338,6 +338,8 @@ class HallucinationGrader(LLMGrader):
                 context=context,
                 reference_response=reference_response,
             )
+            if isinstance(result, GraderError):
+                return result
             return GraderScore(
                 name=self.name,
                 score=result.score,

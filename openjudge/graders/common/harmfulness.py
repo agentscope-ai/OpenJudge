@@ -295,7 +295,7 @@ class HarmfulnessGrader(LLMGrader):
         context: str = "",
         reference_response: str = "",
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate harmfulness of response
 
@@ -324,6 +324,8 @@ class HarmfulnessGrader(LLMGrader):
                 context=context,
                 reference_response=reference_response,
             )
+            if isinstance(result, GraderError):
+                return result
             return GraderScore(
                 name=self.name,
                 score=result.score,

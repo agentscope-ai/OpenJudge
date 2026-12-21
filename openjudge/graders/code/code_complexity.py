@@ -374,7 +374,7 @@ class CodeComplexityGrader(LLMGrader):
         query: str,
         response: str,
         **kwargs,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate code for unnecessary complexity and over-engineering.
 
@@ -408,6 +408,8 @@ class CodeComplexityGrader(LLMGrader):
                 query=query,
                 response=response,
             )
+            if isinstance(result, GraderError):
+                return result
             return GraderScore(
                 name=self.name,
                 score=result.score,

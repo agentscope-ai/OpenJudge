@@ -276,7 +276,7 @@ class ProactiveInteractionGrader(LLMGrader):
         response: str | Dict[str, Any],
         history: List[Dict[str, Any]],
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate proactive interaction of the assistant's response.
 
@@ -307,6 +307,8 @@ class ProactiveInteractionGrader(LLMGrader):
                 history=history_str,
                 **kwargs,
             )
+            if isinstance(result, GraderError):
+                return result
 
             metadata = {
                 "history_turns": len(history),

@@ -278,6 +278,8 @@ class TrajectoryErrorRecoveryGrader(LLMGrader):
                 messages=formatted_messages,
                 context=context_str,
             )
+            if isinstance(result, GraderError):
+                return result
             score = result.score
             reason = result.reason
 

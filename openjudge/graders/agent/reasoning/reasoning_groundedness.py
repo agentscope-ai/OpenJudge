@@ -244,6 +244,8 @@ class ReasoningGroundednessGrader(LLMGrader):
                 history=history_str,
                 context=context_str,
             )
+            if isinstance(result, GraderError):
+                return result
             score = result.score
             reason = result.reason
             normalized_score = 1.0 if score > 0.5 else 0.0

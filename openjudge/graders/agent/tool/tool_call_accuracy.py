@@ -360,6 +360,8 @@ class ToolCallAccuracyGrader(LLMGrader):
                 tool_calls=json.dumps(tool_calls, indent=2, ensure_ascii=False),
                 tool_definitions=json.dumps(tool_definitions, indent=2, ensure_ascii=False),
             )
+            if isinstance(result, GraderError):
+                return result
             score = max(1.0, min(5.0, result.score))
             reason = result.reason
         except Exception as e:

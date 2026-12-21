@@ -316,6 +316,8 @@ class ToolCallSuccessGrader(LLMGrader):
                 tool_definitions=json.dumps(tool_definitions, indent=2),
                 tool_responses=json.dumps(tool_responses, indent=2),
             )
+            if isinstance(result, GraderError):
+                return result
             score = result.score
             reason = result.reason
 

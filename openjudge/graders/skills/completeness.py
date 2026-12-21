@@ -364,7 +364,7 @@ class SkillCompletenessGrader(LLMGrader):
         script_contents: List[str],
         reference_contents: List[str],
         task_description: Optional[str] = None,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate whether an AI Agent Skill provides sufficient detail to accomplish a task.
 
@@ -417,6 +417,8 @@ class SkillCompletenessGrader(LLMGrader):
                 skill_manifest=skill_manifest or "(none)",
                 instruction_body=instruction_body or "(none)",
             )
+            if isinstance(result, GraderError):
+                return result
             return GraderScore(
                 name=self.name,
                 score=result.score,

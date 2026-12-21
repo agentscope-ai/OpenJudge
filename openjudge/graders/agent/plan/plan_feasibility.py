@@ -257,6 +257,8 @@ class PlanFeasibilityGrader(LLMGrader):
                 history=history_str,
                 context=context_str,
             )
+            if isinstance(result, GraderError):
+                return result
             score = result.score
             reason = result.reason
 

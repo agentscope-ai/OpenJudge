@@ -240,6 +240,8 @@ class ResponseCompletenessGrader(LLMGrader):
                 response=response,
                 context=context_str,
             )
+            if isinstance(result, GraderError):
+                return result
             score = result.score
             reason = result.reason
 

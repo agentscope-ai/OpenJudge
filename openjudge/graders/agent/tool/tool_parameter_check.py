@@ -268,6 +268,8 @@ class ToolParameterCheckGrader(LLMGrader):
                 tool_definitions=json.dumps(tool_definitions, indent=2),
                 tool_calls=json.dumps(tool_calls, indent=2),
             )
+            if isinstance(result, GraderError):
+                return result
             score = result.score
             reason = result.reason
 
