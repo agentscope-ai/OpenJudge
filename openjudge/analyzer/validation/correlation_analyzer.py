@@ -109,7 +109,9 @@ class CorrelationAnalyzer(BaseValidationAnalyzer):
             >>> print(f"Correlation: {result.correlation:.2f}")
             Correlation: 1.00
         """
-        if not dataset or not grader_results:
+        self._validate_alignment(dataset, grader_results)
+
+        if not dataset:
             logger.warning(
                 "No data or grader results provided for correlation calculation",
             )
@@ -120,8 +122,6 @@ class CorrelationAnalyzer(BaseValidationAnalyzer):
                     "explanation": "No data or grader results provided for correlation calculation",
                 },
             )
-
-        self._validate_alignment(dataset, grader_results)
 
         # Collect predicted scores and ground truth labels
         predicted_scores = []

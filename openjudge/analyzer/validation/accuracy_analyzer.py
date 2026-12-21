@@ -108,7 +108,9 @@ class AccuracyAnalyzer(BaseValidationAnalyzer):
             >>> print(f"Accuracy: {result.accuracy:.2f}")
             Accuracy: 1.00
         """
-        if not dataset or not grader_results:
+        self._validate_alignment(dataset, grader_results)
+
+        if not dataset:
             logger.warning(
                 "No data or grader results provided for accuracy calculation",
             )
@@ -119,8 +121,6 @@ class AccuracyAnalyzer(BaseValidationAnalyzer):
                     "explanation": "No data or grader results provided for accuracy calculation",
                 },
             )
-
-        self._validate_alignment(dataset, grader_results)
 
         # Counters for correct predictions and total predictions
         correct_predictions = 0

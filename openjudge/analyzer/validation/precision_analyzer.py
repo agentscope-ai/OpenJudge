@@ -133,7 +133,9 @@ class PrecisionAnalyzer(BaseValidationAnalyzer):
             >>> print(f"Precision: {result.precision:.2f}")
             Precision: 1.00
         """
-        if not dataset or not grader_results:
+        self._validate_alignment(dataset, grader_results)
+
+        if not dataset:
             logger.warning(
                 "No data or grader results provided for precision calculation",
             )
@@ -145,7 +147,6 @@ class PrecisionAnalyzer(BaseValidationAnalyzer):
                 },
             )
 
-        self._validate_alignment(dataset, grader_results)
         valid_results = 0
 
         # Counters for true positives and false positives
