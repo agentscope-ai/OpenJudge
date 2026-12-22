@@ -179,6 +179,23 @@ class TestCorrelationAnalyzer:
         assert "explanation" in result.metadata
         assert "Correlation based on 2 data points: 1.0000" in result.metadata["explanation"]
 
+    @pytest.mark.parametrize(
+        "scores,labels,expected",
+        [
+            ([0.7, 0.7, 0.7], [0.1, 0.1, 0.1], 0.0),
+            ([0.8, 0.8, 0.8], [0.1, 0.1, 0.1], 0.0),
+            ([0.7, 0.7, 0.7], [0.7, 0.7, 0.7], 1.0),
+        ],
+    )
+    def test_analyze_constant_scores_and_labels_zero_variance(self, scores, labels, expected):
+        """Constant scores and labels do not get a spurious correlation from rounding noise."""
+        dataset = [{"label": label} for label in labels]
+        grader_results = [GraderScore(name="test", score=score, reason="Score") for score in scores]
+
+        result = CorrelationAnalyzer().analyze(dataset, grader_results, label_path="label")
+
+        assert result.correlation == expected
+
     def test_analyze_insufficient_data(self):
         """Test analyze method with insufficient data."""
         # Prepare test data with only one sample (insufficient for correlation)

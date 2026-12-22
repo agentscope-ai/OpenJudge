@@ -150,12 +150,13 @@ class CorrelationAnalyzer(BaseValidationAnalyzer):
                 correlation_matrix = np.corrcoef(predicted_scores, ground_truth_labels)
                 correlation_score = correlation_matrix[0, 1]
 
-                # Handle NaN case - occurs when one array has zero variance (all values identical)
-                if np.isnan(correlation_score):
+                # Constant arrays usually give NaN, but a rounded mean can leave tiny
+                # variance and a spurious ±1.0, so check zero variance directly as well.
+                scores_unique = min(predicted_scores) == max(predicted_scores)
+                labels_unique = min(ground_truth_labels) == max(ground_truth_labels)
+                if scores_unique or labels_unique or np.isnan(correlation_score):
                     # If all values in either array are identical, perfect correlation if both
                     # arrays have constant values that match each other
-                    scores_unique = len(set(predicted_scores)) == 1
-                    labels_unique = len(set(ground_truth_labels)) == 1
                     if scores_unique and labels_unique and predicted_scores[0] == ground_truth_labels[0]:
                         correlation_score = 1.0
                     else:
