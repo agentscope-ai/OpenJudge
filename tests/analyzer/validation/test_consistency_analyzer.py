@@ -196,3 +196,20 @@ class TestConsistencyAnalyzer:
 
         with pytest.raises(ValueError, match="got 2 and 0"):
             ConsistencyAnalyzer().analyze([{}, {}], first, [])
+
+    @pytest.mark.parametrize(
+        "first_scores,second_scores,expected",
+        [
+            ([0.7, 0.7, 0.7], [0.1, 0.1, 0.1], 0.0),
+            ([0.8, 0.8, 0.8], [0.1, 0.1, 0.1], 0.0),
+            ([0.7, 0.7, 0.7], [0.7, 0.7, 0.7], 1.0),
+        ],
+    )
+    def test_constant_runs_use_zero_variance_handling(self, first_scores, second_scores, expected):
+        """Constant runs do not get a spurious correlation from rounding noise."""
+        first = [GraderScore(name="test", score=score, reason="ok") for score in first_scores]
+        second = [GraderScore(name="test", score=score, reason="ok") for score in second_scores]
+
+        result = ConsistencyAnalyzer().analyze([{}] * 3, first, second)
+
+        assert result.consistency == expected

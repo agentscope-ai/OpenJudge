@@ -173,12 +173,13 @@ class ConsistencyAnalyzer(BaseAnalyzer):
                 correlation_matrix = np.corrcoef(first_run_scores, second_run_scores)
                 consistency_score = correlation_matrix[0, 1]
 
-                # Handle NaN case - occurs when one array has zero variance (all values identical)
-                if np.isnan(consistency_score):
+                # Constant arrays usually give NaN, but a rounded mean can leave tiny
+                # variance and a spurious ±1.0, so check zero variance directly as well.
+                first_unique = min(first_run_scores) == max(first_run_scores)
+                second_unique = min(second_run_scores) == max(second_run_scores)
+                if first_unique or second_unique or np.isnan(consistency_score):
                     # If all values in either array are identical, perfect consistency if both arrays
                     # have constant values that match each other
-                    first_unique = len(set(first_run_scores)) == 1
-                    second_unique = len(set(second_run_scores)) == 1
                     if first_unique and second_unique and first_run_scores[0] == second_run_scores[0]:
                         consistency_score = 1.0
                     else:
