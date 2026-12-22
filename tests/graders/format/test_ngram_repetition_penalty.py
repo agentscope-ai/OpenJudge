@@ -57,3 +57,41 @@ async def test_hard_penalty_threshold_is_unchanged(response: str, expected_score
 
     assert result.score == pytest.approx(expected_score)
     assert result.metadata["penalty_mode"] == "hard"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "response",
+    [
+        "🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵",
+        "蒹葭苍苍，白露为霜。所谓伊人，在水一方。溯洄从之，道阻且长。",
+    ],
+)
+async def test_non_repetitive_text_scores_zero(response: str) -> None:
+    """Distinct partial-character tokens do not collapse into repeated tokens."""
+    grader = NgramRepetitionPenaltyGrader()
+
+    result = await grader.aevaluate(response=response)
+
+    assert result.metadata["repetition_rate"] == pytest.approx(0.0)
+    assert result.score == pytest.approx(0.0)
+
+
+@pytest.mark.unit
+async def test_repeated_non_ascii_text_is_still_penalised() -> None:
+    """Repeated non-ASCII text is still penalised."""
+    grader = NgramRepetitionPenaltyGrader()
+
+    result = await grader.aevaluate(response="🦊🐻🐼" * 10)
+
+    assert result.score < 0
+
+
+@pytest.mark.unit
+async def test_special_token_text_is_graded() -> None:
+    """Special-token strings are treated as ordinary text instead of raising."""
+    grader = NgramRepetitionPenaltyGrader()
+
+    result = await grader.aevaluate(response="The end marker is <|endoftext|>.")
+
+    assert result.score == pytest.approx(0.0)

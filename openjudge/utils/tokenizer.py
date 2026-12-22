@@ -135,9 +135,10 @@ class TiktokenTokenizer(BaseTokenizer):
             import tiktoken
 
             encoding = tiktoken.get_encoding(self.encoding_name)
-            tokens = encoding.encode(text)
-            # Convert token ids back to strings for comparison
-            token_strings = [encoding.decode([token]) for token in tokens]
+            tokens = encoding.encode(text, disallowed_special=())
+            # Convert token ids back to strings for comparison. Tokens that hold
+            # partial UTF-8 characters stay distinct instead of collapsing to "\ufffd".
+            token_strings = [encoding.decode([token], errors="backslashreplace") for token in tokens]
             return token_strings
         except ImportError:
             # Fallback to simple splitting if tiktoken not installed
