@@ -16,9 +16,19 @@ from loguru import logger
 from openjudge.evaluation_strategy.base_evaluation_strategy import (
     BaseEvaluationStrategy,
 )
-from openjudge.graders.base_grader import BaseGrader, GraderMode, GraderScore
+from openjudge.graders.base_grader import (
+    BaseGrader,
+    GraderError,
+    GraderMode,
+    GraderScore,
+)
 from openjudge.graders.llm_grader import LLMGrader
-from openjudge.graders.multimodal._internal import MLLMImage, build_image_messages
+from openjudge.graders.multimodal._internal import (
+    MissingScoreError,
+    MLLMImage,
+    build_image_messages,
+    require_score,
+)
 from openjudge.graders.schema import GraderScoreCallback
 from openjudge.models.base_chat_model import BaseChatModel
 from openjudge.models.openai_chat_model import OpenAIChatModel
@@ -296,7 +306,8 @@ class TextToImageGrader(BaseGrader):
         language: Prompt language - EN or ZH (default: LanguageEnum.EN)
 
     Returns:
-        GraderScore with combined quality score [1, 5]
+        GraderScore with combined quality score [1, 5], or GraderError if a judge
+        call fails or the judge leaves out a score
 
     Example:
         >>> import asyncio
@@ -363,9 +374,8 @@ class TextToImageGrader(BaseGrader):
             structured_model=GraderScoreCallback,
         )
 
-        # Default to 3.0 (neutral score on 1-5 scale) for missing fields
         parsed = await parse_structured_chat_response(chat_response)
-        score = parsed.get("score", 3.0)
+        score = require_score(parsed)
         score = score if isinstance(score, list) else [score]
         reason = parsed.get("reason", "")
         return score, reason
@@ -386,9 +396,9 @@ class TextToImageGrader(BaseGrader):
             structured_model=GraderScoreCallback,
         )
 
-        # Default to [3.0, 3.0] (neutral scores on 1-5 scale) for missing fields
         parsed = await parse_structured_chat_response(chat_response)
-        score = parsed.get("score", [3.0, 3.0])
+        # A list needs both values: naturalness and artifacts
+        score = require_score(parsed, min_values=2)
         score = score[:2] if isinstance(score, list) else [score, score]
         reason = parsed.get("reason", "")
         return score, reason
@@ -423,21 +433,18 @@ class TextToImageGrader(BaseGrader):
         )
 
         # Calculate final score using geometric mean (scores are in 1-5 range)
-        if not sc_scores or not pq_scores:
-            final_score = 1.0
-        else:
-            min_sc = min(sc_scores)
-            min_pq = min(pq_scores)
-            final_score = math.sqrt(min_sc * min_pq)
-            final_score = min(5.0, max(1.0, final_score))
+        min_sc = min(sc_scores)
+        min_pq = min(pq_scores)
+        final_score = math.sqrt(min_sc * min_pq)
+        final_score = min(5.0, max(1.0, final_score))
 
         details = {
             "semantic_consistency_scores": sc_scores,
             "semantic_consistency_reason": sc_reason,
             "perceptual_quality_scores": pq_scores,
             "perceptual_quality_reason": pq_reason,
-            "min_sc": min(sc_scores) if sc_scores else 1.0,
-            "min_pq": min(pq_scores) if pq_scores else 1.0,
+            "min_sc": min_sc,
+            "min_pq": min_pq,
             "threshold": self.threshold,
         }
 
@@ -448,7 +455,7 @@ class TextToImageGrader(BaseGrader):
         query: str,
         response: Union[MLLMImage, List[MLLMImage]],
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate text-to-image generation quality
 
@@ -459,6 +466,7 @@ class TextToImageGrader(BaseGrader):
 
         Returns:
             GraderScore: Score with normalized quality value [0, 1]
+            GraderError: If a judge call fails or a score is missing
 
         Example:
             >>> result = await grader.aevaluate(
@@ -487,10 +495,15 @@ class TextToImageGrader(BaseGrader):
 
         try:
             score, details = await self._a_compute(query, response, **kwargs)
+        except MissingScoreError as e:
+            logger.error(f"Error evaluating text-to-image: {e}")
+            return GraderError(
+                name=self.name,
+                error=f"Evaluation error: {str(e)}",
+                reason=e.reason,
+            )
         except Exception as e:
             logger.exception(f"Error evaluating text-to-image: {e}")
-            from openjudge.graders.base_grader import GraderError
-
             return GraderError(
                 name=self.name,
                 error=f"Evaluation error: {str(e)}",

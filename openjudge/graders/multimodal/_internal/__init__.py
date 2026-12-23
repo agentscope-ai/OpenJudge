@@ -30,6 +30,12 @@ from openjudge.graders.multimodal._internal.prompt_utils import build_image_mess
 # Schema definitions
 from openjudge.graders.multimodal._internal.schema import EvaluationSteps, Rubric
 
+# Score utilities
+from openjudge.graders.multimodal._internal.score_utils import (
+    MissingScoreError,
+    require_score,
+)
+
 # Helper functions and data types
 from openjudge.models.schema.qwen.mllmImage import MLLMImage, format_image_content
 
@@ -46,6 +52,9 @@ __all__ = [
     # Context functions
     "get_image_indices",
     "get_image_context",
+    # Score utilities
+    "MissingScoreError",
+    "require_score",
     # Custom Criteria utilities
     "validate_criteria_and_evaluation_steps",
     "validate_and_sort_rubrics",
