@@ -223,6 +223,9 @@ class TestMiniMaxChatModelInheritance:
     def test_minimax_models_list_not_empty(self):
         assert len(MINIMAX_MODELS) >= 3
 
+    def test_minimax_models_contain_m4(self):
+        assert "MiniMax-M4" in MINIMAX_MODELS
+
     def test_minimax_models_contain_m3(self):
         assert "MiniMax-M3" in MINIMAX_MODELS
 

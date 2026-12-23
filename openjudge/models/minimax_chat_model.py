@@ -11,8 +11,9 @@ from openjudge.models.openai_chat_model import OpenAIChatModel
 from openjudge.models.schema.oai.message import ChatMessage
 from openjudge.models.schema.oai.response import ChatResponse
 
-# MiniMax-supported models with 204K context window
+# MiniMax-supported models
 MINIMAX_MODELS = [
+    "MiniMax-M4",
     "MiniMax-M3",
     "MiniMax-M2.7",
     "MiniMax-M2.7-highspeed",
@@ -29,8 +30,9 @@ def _strip_think_tags(text: str) -> str:
 class MiniMaxChatModel(OpenAIChatModel):
     """MiniMax chat model, using the OpenAI-compatible API at api.minimax.io.
 
-    Supported models (all with 204K context window):
-        - ``MiniMax-M3`` — latest generation, best quality (default)
+    Supported models:
+        - ``MiniMax-M4`` — latest generation with a 1M token context window
+        - ``MiniMax-M3`` — previous generation, best quality (default)
         - ``MiniMax-M2.7`` — previous generation
         - ``MiniMax-M2.7-highspeed`` — previous generation, faster inference
 
@@ -70,8 +72,8 @@ class MiniMaxChatModel(OpenAIChatModel):
 
         Args:
             model: MiniMax model name. Defaults to ``"MiniMax-M3"``.
-                Available models: ``MiniMax-M3``, ``MiniMax-M2.7``,
-                ``MiniMax-M2.7-highspeed``.
+                Available models: ``MiniMax-M4``, ``MiniMax-M3``,
+                ``MiniMax-M2.7``, ``MiniMax-M2.7-highspeed``.
             api_key: MiniMax API key. Falls back to the ``MINIMAX_API_KEY``
                 environment variable.
             base_url: API base URL. Defaults to ``https://api.minimax.io/v1``.
