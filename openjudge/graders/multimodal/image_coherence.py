@@ -13,13 +13,15 @@ from typing import Any, List, Optional, Tuple, Union
 from loguru import logger
 
 from openjudge.evaluation_strategy import BaseEvaluationStrategy
-from openjudge.graders.base_grader import GraderMode, GraderScore
+from openjudge.graders.base_grader import GraderError, GraderMode, GraderScore
 from openjudge.graders.llm_grader import LLMGrader
 from openjudge.graders.multimodal._internal import (
+    MissingScoreError,
     MLLMImage,
     build_image_messages,
     get_image_context,
     get_image_indices,
+    require_score,
 )
 from openjudge.graders.schema import GraderScoreCallback
 from openjudge.models.base_chat_model import BaseChatModel
@@ -192,7 +194,8 @@ class ImageCoherenceGrader(LLMGrader):
         language: Prompt language - EN or ZH (default: LanguageEnum.EN)
 
     Returns:
-        GraderScore with coherence score [1, 5]
+        GraderScore with coherence score [1, 5], or GraderError if the judge call
+        fails or the judge gives no score for one of the images
 
     Example:
         >>> import asyncio
@@ -281,9 +284,8 @@ class ImageCoherenceGrader(LLMGrader):
             structured_model=GraderScoreCallback,
         )
 
-        # Default to 3.0 (neutral score on 1-5 scale) for missing fields
         parsed = await parse_structured_chat_response(chat_response)
-        score = parsed.get("score", 3.0)
+        score = require_score(parsed)
         reason = parsed.get("reason", "")
         return score, reason
 
@@ -350,7 +352,7 @@ class ImageCoherenceGrader(LLMGrader):
         self,
         response: List[Union[str, MLLMImage]],
         **kwargs: Any,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate image coherence
 
@@ -360,6 +362,7 @@ class ImageCoherenceGrader(LLMGrader):
 
         Returns:
             GraderScore: Score with coherence value [1, 5]
+            GraderError: If the judge call fails or an image gets no score
 
         Example:
             >>> result = await grader.aevaluate(
@@ -372,10 +375,15 @@ class ImageCoherenceGrader(LLMGrader):
         """
         try:
             score, details = await self._acompute(response, **kwargs)
+        except MissingScoreError as e:
+            logger.error(f"Error evaluating image coherence: {e}")
+            return GraderError(
+                name=self.name,
+                error=f"Evaluation error: {str(e)}",
+                reason=e.reason,
+            )
         except Exception as e:
             logger.exception(f"Error evaluating image coherence: {e}")
-            from openjudge.graders.base_grader import GraderError
-
             return GraderError(
                 name=self.name,
                 error=f"Evaluation error: {str(e)}",
