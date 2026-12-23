@@ -40,6 +40,11 @@ image = MLLMImage(base64="iVBORw0KGgoAAAANS...", format="png")
 ```
 
 
+## Missing Scores
+
+If the judge call fails, or its reply has no usable score, these graders return a `GraderError` instead of a `GraderScore`. A `GraderError` has no `score`, so check the result type before reading it, as the examples below do.
+
+
 ## ImageCoherenceGrader
 
 Evaluates how well images match and relate to their surrounding text context. Assesses whether images are appropriately placed and meaningfully connected to the content.
@@ -79,6 +84,7 @@ Evaluates how well images match and relate to their surrounding text context. As
 import asyncio
 from openjudge.models import OpenAIChatModel
 from openjudge.graders.multimodal import ImageCoherenceGrader, MLLMImage
+from openjudge.graders.schema import GraderError
 
 async def main():
     model = OpenAIChatModel(model="qwen-vl-max")
@@ -91,6 +97,10 @@ async def main():
             "This growth was primarily driven by new product launches.",
         ]
     )
+
+    if isinstance(result, GraderError):
+        print(f"No score: {result.error}")
+        return
 
     print(f"Score: {result.score}")   # 4.8 - image coherent with context
     print(f"Reason: {result.reason}")
@@ -140,6 +150,7 @@ Evaluates how helpful images are in aiding readers' understanding of text. Goes 
 import asyncio
 from openjudge.models import OpenAIChatModel
 from openjudge.graders.multimodal import ImageHelpfulnessGrader, MLLMImage
+from openjudge.graders.schema import GraderError
 
 async def main():
     model = OpenAIChatModel(model="qwen-vl-max")
@@ -152,6 +163,10 @@ async def main():
             "Each layer handles specific responsibilities.",
         ]
     )
+
+    if isinstance(result, GraderError):
+        print(f"No score: {result.error}")
+        return
 
     print(f"Score: {result.score}")   # 4.5 - diagram very helpful
     print(f"Reason: {result.reason}")
@@ -198,6 +213,7 @@ Formula: `sqrt(semantic × min(perceptual))` → score in range [1, 5]
 import asyncio
 from openjudge.models import OpenAIChatModel
 from openjudge.graders.multimodal import TextToImageGrader, MLLMImage
+from openjudge.graders.schema import GraderError
 
 async def main():
     model = OpenAIChatModel(model="qwen-vl-max")
@@ -207,6 +223,10 @@ async def main():
         query="A fluffy orange cat sitting on a blue velvet sofa",
         response=MLLMImage(url="https://example.com/generated_cat.jpg"),
     )
+
+    if isinstance(result, GraderError):
+        print(f"No score: {result.error}")
+        return
 
     print(f"Score: {result.score}")   # 4.6 - excellent generation
     print(f"Reason: {result.reason}")
