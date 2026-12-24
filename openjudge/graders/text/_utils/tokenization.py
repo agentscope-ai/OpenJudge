@@ -3,9 +3,14 @@
 Tokenization Utilities
 
 Tokenization tools for breaking text into tokens.
-All tokenization is powered by **jieba**, which handles both CJK and Latin text
-natively — English words, numbers, and punctuation are preserved as whole tokens
-while Chinese/Japanese/Korean text is properly segmented.
+Chinese and ASCII text goes to **jieba**: Chinese is segmented into words, and
+English words, numbers, and punctuation are preserved as whole tokens.
+
+jieba yields every other character on its own, so words in scripts that separate
+words with spaces (accented Latin, Cyrillic, Greek, Arabic, Hebrew, Hindi,
+Korean, ...) are kept whole here and never reach it. Scripts written without
+spaces that jieba has no dictionary for (Japanese kana, Thai, Lao, Khmer,
+Burmese) are still split by character.
 
 jieba cut modes:
   - ``"accurate"`` (default): precise word segmentation, best for evaluation.
@@ -18,6 +23,9 @@ Stop-words can optionally be removed to improve metric quality.
 
 import re
 import string
+import unicodedata
+from functools import lru_cache
+from itertools import groupby
 from typing import List, Literal, Optional, Set
 
 import jieba
@@ -124,16 +132,83 @@ _DEFAULT_STOPWORDS: Set[str] = {
 }
 
 # ---------------------------------------------------------------------------
+# Scripts written without spaces between words
+# ---------------------------------------------------------------------------
+# A run of these letters is a phrase, not a word, so it is left to jieba.
+_UNSPACED_SCRIPTS = re.compile(
+    "["
+    "\u0e00-\u0eff"  # Thai, Lao
+    "\u1000-\u109f\ua9e0-\ua9ff\uaa60-\uaa7f"  # Burmese
+    "\u1780-\u17ff"  # Khmer
+    "\u2e80-\u312f\u31a0-\u9fff"  # CJK symbols, kana, bopomofo, Han
+    "\uf900-\ufaff"  # Han compatibility
+    "\uff00-\uffef"  # fullwidth and halfwidth forms
+    "\U0001b000-\U0001b16f"  # kana supplement
+    "\U00020000-\U0003ffff"  # Han extensions
+    "]"
+)
+
+# Zero-width (non-)joiner: invisible, used inside Persian and Indic words
+_JOINERS = "\u200c\u200d"
+
+# ---------------------------------------------------------------------------
 # Core helpers
 # ---------------------------------------------------------------------------
 CutMode = Literal["accurate", "search", "all"]
 
 
+@lru_cache(maxsize=4096)
+def _is_word_char(char: str) -> bool:
+    """Return True for letters, digits and marks of scripts that separate words with spaces."""
+    if _UNSPACED_SCRIPTS.match(char):
+        return False
+    return char.isalnum() or char in _JOINERS or unicodedata.category(char).startswith("M")
+
+
+def _is_whole_word(run: str) -> bool:
+    """Return True if jieba would cut this run of word characters into pieces."""
+    if any(not char.isascii() and (char.isalpha() or char.isdecimal()) for char in run):
+        return True
+    # ASCII letters with combining accents, e.g. a decomposed "é"
+    return any(char.isalpha() for char in run) and any(unicodedata.category(char).startswith("M") for char in run)
+
+
+def _cut(text: str, mode: CutMode = "accurate") -> List[str]:
+    """
+    Tokenize *text*, sending to jieba only what jieba can segment.
+
+    Words with a non-ASCII letter, digit or accent from a script that separates
+    words with spaces are kept whole. Everything between them goes to jieba as is.
+
+    Args:
+        text: Input text.
+        mode: ``"accurate"`` | ``"search"`` | ``"all"``.
+
+    Returns:
+        List[str]: Raw token list (may contain whitespace-only tokens).
+    """
+    if text.isascii():
+        return _jieba_cut(text, mode=mode)
+
+    tokens: List[str] = []
+    pending = ""
+    for is_word, chars in groupby(text, key=_is_word_char):
+        run = "".join(chars)
+        if is_word and _is_whole_word(run):
+            if pending:
+                tokens.extend(_jieba_cut(pending, mode=mode))
+                pending = ""
+            tokens.append(run.strip(_JOINERS))
+        else:
+            pending += run
+    if pending:
+        tokens.extend(_jieba_cut(pending, mode=mode))
+    return tokens
+
+
 def _jieba_cut(text: str, mode: CutMode = "accurate") -> List[str]:
     """
     Tokenize *text* with jieba in the given *mode*.
-
-    Works for any language — English words/numbers are kept intact.
 
     Args:
         text: Input text.
@@ -149,6 +224,11 @@ def _jieba_cut(text: str, mode: CutMode = "accurate") -> List[str]:
     return list(jieba.cut(text, cut_all=False))  # accurate
 
 
+def _is_punctuation(char: str) -> bool:
+    """Return True for ASCII, CJK and any other Unicode punctuation."""
+    return char in _ALL_PUNCTUATION or unicodedata.category(char).startswith("P")
+
+
 def _filter_tokens(
     tokens: List[str],
     remove_punctuation: bool = False,
@@ -161,7 +241,7 @@ def _filter_tokens(
 
     Args:
         tokens: Raw token list.
-        remove_punctuation: Drop punctuation tokens (ASCII + CJK).
+        remove_punctuation: Drop punctuation tokens (ASCII, CJK and other Unicode punctuation).
         remove_stopwords: Drop stop-word tokens.
         stopwords: Custom stop-word set (falls back to built-in set).
 
@@ -176,7 +256,7 @@ def _filter_tokens(
         tok = tok.strip()
         if not tok:
             continue
-        if remove_punctuation and (tok in _ALL_PUNCTUATION or all(ch in _ALL_PUNCTUATION for ch in tok)):
+        if remove_punctuation and all(_is_punctuation(ch) for ch in tok):
             continue
         if remove_stopwords and tok in stopwords:
             continue
@@ -196,9 +276,10 @@ def smart_tokenize(
     remove_stopwords: bool = False,
 ) -> List[str]:
     """
-    Unified tokenization via jieba (recommended entry-point).
+    Unified tokenization (recommended entry-point).
 
-    Handles English, Chinese, mixed, and any other text that jieba supports.
+    Handles English, Chinese, mixed text, and other languages that separate
+    words with spaces.
 
     Args:
         text: Text to tokenize.
@@ -216,10 +297,12 @@ def smart_tokenize(
         ['机器', '学习', '是', '人工智能', '的', '分支']
         >>> smart_tokenize("机器学习是人工智能的分支", remove_stopwords=True)
         ['机器', '学习', '人工智能', '分支']
+        >>> smart_tokenize("Привет, мир")
+        ['Привет', ',', 'мир']
     """
     if lowercase:
         text = text.lower()
-    tokens = _jieba_cut(text, mode=mode)
+    tokens = _cut(text, mode=mode)
     return _filter_tokens(tokens, remove_stopwords=remove_stopwords)
 
 
@@ -242,7 +325,7 @@ def simple_tokenize(text: str, lowercase: bool = False) -> List[str]:
     """
     if lowercase:
         text = text.lower()
-    tokens = _jieba_cut(text, mode="accurate")
+    tokens = _cut(text, mode="accurate")
     return _filter_tokens(tokens)
 
 
@@ -257,7 +340,7 @@ def word_tokenize(
 
     Args:
         text: Text to tokenize.
-        remove_punctuation: Drop punctuation tokens (ASCII + CJK).
+        remove_punctuation: Drop punctuation tokens (ASCII, CJK and other Unicode punctuation).
         remove_stopwords: Drop stop-word tokens.
         mode: jieba cut mode.
 
@@ -276,7 +359,7 @@ def word_tokenize(
     """
     if not text:
         return []
-    tokens = _jieba_cut(text, mode=mode)
+    tokens = _cut(text, mode=mode)
     return _filter_tokens(
         tokens,
         remove_punctuation=remove_punctuation,
