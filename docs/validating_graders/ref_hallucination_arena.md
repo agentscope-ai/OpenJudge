@@ -19,7 +19,7 @@ The official evaluation dataset is available on HuggingFace: [**OpenJudge/ref-ha
 | **Multi-discipline Coverage** | Supports Computer Science, Biomedical, Physics, Chemistry, Social Science, Interdisciplinary, and more |
 | **Field-level Accuracy** | Checks title, author, year, and DOI individually for fine-grained analysis |
 | **Strict Verification** | All fields (title, author, year) must exactly match a real paper to count as VERIFIED |
-| **Tool-augmented Mode** | Optional ReAct agent with Tavily web search to compare bare vs. tool-augmented hallucination rates |
+| **Tool-augmented Mode** | Optional ReAct agent with web search (Keenable or Tavily) to compare bare vs. tool-augmented hallucination rates |
 | **Year Constraint Support** | Tests whether models respect temporal constraints (e.g., "papers after 2020") |
 | **Checkpoint Resume** | Fine-grained per-item checkpointing for long-running evaluations |
 | **Objective Metrics** | No subjective judgment—all scores are based on verifiable facts |
@@ -140,7 +140,7 @@ Create a YAML configuration file defining target models, verification settings, 
         extra_params:
           temperature: 0.3
 
-      # Tool-augmented mode: ReAct agent with Tavily web search
+      # Tool-augmented mode: ReAct agent with web search (Keenable or Tavily)
       model_b_with_tools:
         base_url: "https://api.example.com/v1"
         api_key: "${MODEL_B_API_KEY}"
@@ -149,9 +149,10 @@ Create a YAML configuration file defining target models, verification settings, 
           temperature: 0.3
         tool_config:
           enabled: true
+          keenable_api_key: "${KEENABLE_API_KEY}"  # used first when both keys are set
           tavily_api_key: "${TAVILY_API_KEY}"
           max_iterations: 10        # ReAct iterations (1-30, default: 10)
-          search_depth: "advanced"   # "basic" or "advanced"
+          search_depth: "advanced"   # Tavily only: "basic" or "advanced"
 
     verification:
       max_workers: 10
@@ -406,7 +407,7 @@ evaluation_results/ref_hallucination_arena/
 
 === "Tool-Augmented Mode"
 
-    The pipeline supports an optional **tool-augmented mode** where models use a ReAct agent with Tavily web search to find and verify real papers before recommending them. This enables direct comparison of "bare model" vs. "tool-augmented" hallucination rates for the same model.
+    The pipeline supports an optional **tool-augmented mode** where models use a ReAct agent with web search (Keenable or Tavily) to find and verify real papers before recommending them. This enables direct comparison of "bare model" vs. "tool-augmented" hallucination rates for the same model.
 
     ```yaml
     target_endpoints:
@@ -427,6 +428,7 @@ evaluation_results/ref_hallucination_arena/
           temperature: 0.3
         tool_config:
           enabled: true
+          keenable_api_key: "${KEENABLE_API_KEY}"  # used first when both keys are set
           tavily_api_key: "${TAVILY_API_KEY}"
           max_iterations: 10
           search_depth: "advanced"
@@ -435,9 +437,11 @@ evaluation_results/ref_hallucination_arena/
     | Parameter | Default | Description |
     |-----------|---------|-------------|
     | `enabled` | `false` | Set to `true` to activate tool-augmented mode |
+    | `search_provider` | `null` | `"keenable"` or `"tavily"`. If unset, it follows the available key: config keys before environment variables, Keenable before Tavily |
+    | `keenable_api_key` | `null` | Keenable API key (falls back to `KEENABLE_API_KEY` env var) |
     | `tavily_api_key` | `null` | Tavily API key (falls back to `TAVILY_API_KEY` env var) |
     | `max_iterations` | `10` | Maximum ReAct reasoning iterations (1–30) |
-    | `search_depth` | `"advanced"` | Tavily search depth: `"basic"` or `"advanced"` |
+    | `search_depth` | `"advanced"` | Tavily search depth: `"basic"` or `"advanced"` (not used by Keenable) |
 
     When the ReAct agent exhausts its iterations without producing BibTeX output, the pipeline automatically runs a **fallback summarization step**—one additional LLM call without tools—so the model can synthesize all gathered search results into proper BibTeX format.
 

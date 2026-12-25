@@ -42,7 +42,7 @@ pip install matplotlib
 | PubMed API key | No | Improves PubMed rate limits |
 | Output directory | No | Default: `./evaluation_results/ref_hallucination_arena` |
 | Report language | No | `"en"` (default) or `"zh"` |
-| Tavily API key | No | Required only if using tool-augmented mode |
+| Keenable or Tavily API key | No | Required only if using tool-augmented mode |
 
 ## Quick start
 
@@ -138,10 +138,12 @@ target_endpoints:
 | `system_prompt` | built-in | System prompt; use `{num_refs}` placeholder |
 | `max_concurrency` | `5` | Max concurrent requests for this endpoint |
 | `extra_params` | — | Extra API request params (e.g. `temperature`) |
-| `tool_config.enabled` | `false` | Enable ReAct agent with Tavily web search |
+| `tool_config.enabled` | `false` | Enable ReAct agent with web search |
+| `tool_config.search_provider` | from key | `"keenable"` or `"tavily"`; unset uses Keenable first when both keys are in the same place |
+| `tool_config.keenable_api_key` | env var | Keenable API key |
 | `tool_config.tavily_api_key` | env var | Tavily API key |
 | `tool_config.max_iterations` | `10` | Max ReAct iterations (1–30) |
-| `tool_config.search_depth` | `"advanced"` | `"basic"` or `"advanced"` |
+| `tool_config.search_depth` | `"advanced"` | Tavily only: `"basic"` or `"advanced"` |
 
 ### verification
 

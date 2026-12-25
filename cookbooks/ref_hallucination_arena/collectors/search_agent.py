@@ -8,7 +8,7 @@ the grading harnesses, which judge already-collected candidate evidence.
 import json
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -30,6 +30,30 @@ SEARCH_TOOL = {
         },
     },
 }
+
+
+def _resolve_search_provider(config: ToolConfig) -> Tuple[str, Optional[str]]:
+    """Pick the search provider and its key.
+
+    An explicit search_provider wins. Otherwise keys written in the config beat
+    environment keys, and Keenable comes before Tavily within each group.
+
+    Args:
+        config: Tool settings of the endpoint.
+
+    Returns:
+        Provider name and API key. The key is None when nothing is configured.
+    """
+    configured = {"keenable": config.keenable_api_key, "tavily": config.tavily_api_key}
+    environment = {"keenable": os.getenv("KEENABLE_API_KEY"), "tavily": os.getenv("TAVILY_API_KEY")}
+    if config.search_provider:
+        provider = config.search_provider
+        return provider, configured[provider] or environment[provider]
+    for keys in (configured, environment):
+        for provider, key in keys.items():
+            if key:
+                return provider, key
+    return "keenable", None
 
 
 @dataclass
@@ -54,26 +78,49 @@ class ReferenceSearchAgent:
     def __init__(self, model: OpenAIChatModel, config: ToolConfig):
         self.model = model
         self.config = config
-        self.api_key = config.tavily_api_key or os.getenv("TAVILY_API_KEY")
+        self.provider, self.api_key = _resolve_search_provider(config)
 
     async def _search(self, query: str, search_depth: str) -> str:
         """Fetch search evidence without blocking the collector's event loop.
 
-        API contract: https://docs.tavily.com/documentation/api-reference/endpoint/search
+        API contracts: https://docs.keenable.ai/api-reference/search
+        https://docs.tavily.com/documentation/api-reference/endpoint/search
         """
         if not self.api_key:
-            raise ValueError("Set tool_config.tavily_api_key or TAVILY_API_KEY to use web search.")
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(
-                "https://api.tavily.com/search",
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                json={"query": query, "search_depth": search_depth, "max_results": 5},
+            if self.config.search_provider:
+                name = self.provider
+                raise ValueError(f"Set tool_config.{name}_api_key or {name.upper()}_API_KEY to use web search.")
+            raise ValueError(
+                "Set KEENABLE_API_KEY or TAVILY_API_KEY, or the matching tool_config key, to use web search."
             )
+        if self.provider == "keenable":
+            url = "https://api.keenable.ai/v1/search"
+            headers = {"X-API-Key": self.api_key}
+            payload = {
+                "query": query,
+                "mode": "realtime",
+                "max_results": 5,
+                # Keeps all five results inside the 4000-character tool message.
+                "snippet_max_length": 500,
+                "disable_cards": True,
+            }
+            content_field = "snippet"
+        else:
+            url = "https://api.tavily.com/search"
+            headers = {"Authorization": f"Bearer {self.api_key}"}
+            payload = {"query": query, "search_depth": search_depth, "max_results": 5}
+            content_field = "content"
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
             response.raise_for_status()
-            results = response.json().get("results", [])
+            body = response.json()
+        if self.provider == "keenable" and not isinstance(body.get("results"), list):
+            raise ValueError("Keenable returned no results list.")
+        results = body.get("results", [])
 
         evidence = [
-            f"[{index}] {item.get('title', '')}\nURL: {item.get('url', '')}\nContent: {item.get('content', '')[:1500]}"
+            f"[{index}] {item.get('title', '')}\nURL: {item.get('url', '')}\n"
+            f"Content: {(item.get(content_field) or '')[:1500]}"
             for index, item in enumerate(results[:5], 1)
         ]
         return "\n\n".join(evidence) if evidence else "No results found"

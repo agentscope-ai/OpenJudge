@@ -23,6 +23,13 @@ from cookbooks.ref_hallucination_arena.schema import (
 
 pytestmark = pytest.mark.unit
 
+
+@pytest.fixture(autouse=True)
+def _no_search_keys_in_environment(monkeypatch):
+    monkeypatch.delenv("KEENABLE_API_KEY", raising=False)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+
+
 BIBTEX = "@article{verified, title={Verified paper}, author={Author}, year={2026}}"
 
 
@@ -195,6 +202,68 @@ def test_search_uses_environment_key_when_not_configured(monkeypatch):
     monkeypatch.setenv("TAVILY_API_KEY", "environment-test")
     collector = _collector(tavily_api_key=None)
     assert collector.agents["target"].api_key == "environment-test"
+
+
+async def test_keenable_search_request_and_evidence(monkeypatch):
+    agent = _collector(tavily_api_key=None, keenable_api_key="keenable-test").agents["target"]
+    searches = []
+    results = [
+        {
+            "title": f"Paper {i} " + "t" * 140,
+            "url": f"https://example.test/{i}",
+            "snippet": "x" * 500,
+            "content": "unused",
+        }
+        for i in range(5)
+    ]
+
+    def respond(request):
+        searches.append(request)
+        return httpx.Response(200, json={"results": results})
+
+    clients = _mock_search_http(monkeypatch, respond)
+    message = await agent._execute_tool_call(_tool_call())
+    assert str(searches[0].url) == "https://api.keenable.ai/v1/search"
+    assert searches[0].headers["X-API-Key"] == "keenable-test"
+    assert json.loads(searches[0].content) == {
+        "query": "verified paper",
+        "mode": "realtime",
+        "max_results": 5,
+        "snippet_max_length": 500,
+        "disable_cards": True,
+    }
+    for result in results:
+        assert result["title"] in message["content"]
+        assert result["url"] in message["content"]
+    assert "[truncated]" not in message["content"]
+    assert "unused" not in message["content"]
+    assert all(client.is_closed for client in clients)
+
+
+async def test_keenable_response_without_results_is_an_error(monkeypatch):
+    agent = _collector(tavily_api_key=None, keenable_api_key="keenable-test").agents["target"]
+    _mock_search_http(monkeypatch, lambda request: httpx.Response(200, json={"error": "unexpected"}))
+    message = await agent._execute_tool_call(_tool_call())
+    assert message["content"].startswith("Search error:")
+
+
+@pytest.mark.parametrize(
+    "options,environment,expected",
+    [
+        ({"tavily_api_key": "t"}, {"KEENABLE_API_KEY": "k"}, ("tavily", "t")),
+        ({"tavily_api_key": "t", "keenable_api_key": "k"}, {}, ("keenable", "k")),
+        ({}, {"KEENABLE_API_KEY": "k", "TAVILY_API_KEY": "t"}, ("keenable", "k")),
+        ({"search_provider": "tavily"}, {"KEENABLE_API_KEY": "k", "TAVILY_API_KEY": "t"}, ("tavily", "t")),
+        ({"search_provider": "tavily"}, {"KEENABLE_API_KEY": "k"}, ("tavily", None)),
+        ({}, {}, ("keenable", None)),
+    ],
+    ids=["config-tavily", "both-config", "both-env", "pinned", "pinned-no-key", "no-key"],
+)
+def test_search_provider_selection(monkeypatch, options, environment, expected):
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    agent = _collector(**{"tavily_api_key": None, **options}).agents["target"]
+    assert (agent.provider, agent.api_key) == expected
 
 
 async def test_concurrent_queries_keep_separate_search_histories(monkeypatch):

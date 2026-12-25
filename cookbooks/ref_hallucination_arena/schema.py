@@ -49,12 +49,22 @@ class Discipline(str, Enum):
 class ToolConfig(BaseModel):
     """Configuration for tool-augmented response collection.
 
-    When enabled, the model uses a ReAct agent with web search (Tavily API)
+    When enabled, the model uses a ReAct agent with web search (Keenable or Tavily)
     to verify and find real papers before recommending them. This allows
     comparing "bare model" vs "tool-augmented" hallucination rates.
     """
 
     enabled: bool = Field(default=False, description="Whether to enable tool-augmented mode")
+    search_provider: Optional[Literal["keenable", "tavily"]] = Field(
+        default=None,
+        description="Web search provider. If unset, it follows the available key: keys in this config "
+        "come before environment variables, and Keenable comes before Tavily.",
+    )
+    keenable_api_key: Optional[str] = Field(
+        default=None,
+        description="Keenable API key for web search. Supports ${ENV_VAR} format. "
+        "Falls back to KEENABLE_API_KEY environment variable if not set.",
+    )
     tavily_api_key: Optional[str] = Field(
         default=None,
         description="Tavily API key for web search. Supports ${ENV_VAR} format. "
@@ -68,7 +78,7 @@ class ToolConfig(BaseModel):
     )
     search_depth: str = Field(
         default="advanced",
-        description="Tavily search depth: 'basic' or 'advanced'",
+        description="Tavily search depth: 'basic' or 'advanced'. Not used by Keenable.",
     )
 
 
