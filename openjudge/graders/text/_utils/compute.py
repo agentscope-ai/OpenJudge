@@ -249,6 +249,7 @@ def compute_rouge_scores(
 
     Uses a jieba-based tokenizer so ROUGE works correctly for CJK text.
     English text also goes through jieba (which preserves English words).
+    Text is lowercased first, as rouge_score's own tokenizer does.
 
     Returns:
         Tuple[float, dict]: (average_score, details)
@@ -275,7 +276,7 @@ def compute_rouge_scores(
 
         def tokenize(self, text):
             """Tokenize via jieba; apply Porter stemmer if enabled."""
-            tokens = _word_tokenize(text, remove_punctuation=True, remove_stopwords=False)
+            tokens = _word_tokenize(text.lower(), remove_punctuation=True, remove_stopwords=False)
             if _stemmer is not None:
                 tokens = [_stemmer.stem(t) for t in tokens]
             return tokens
@@ -320,12 +321,14 @@ def compute_rouge_ngram(
     """
     Compute ROUGE N-gram score (custom implementation).
 
+    Text is lowercased before tokenization, as in compute_rouge_scores.
+
     Returns:
         Tuple[float, dict]: (score, details)
     """
 
     def _get_ngrams(text: str, n: int) -> List[tuple]:
-        tokens = _word_tokenize(text, remove_punctuation=True, remove_stopwords=True)
+        tokens = _word_tokenize(text.lower(), remove_punctuation=True, remove_stopwords=True)
         ngrams = []
         for i in range(len(tokens) - n + 1):
             ngrams.append(tuple(tokens[i : i + n]))

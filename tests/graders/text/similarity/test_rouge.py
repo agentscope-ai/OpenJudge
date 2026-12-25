@@ -327,6 +327,37 @@ class TestROUGEEdgeCases:
         assert 0.5 < result.score < 1.0
 
 
+class TestROUGECase:
+    """ROUGE compares words case-insensitively, as rouge_score does"""
+
+    @pytest.mark.asyncio
+    async def test_rouge1_without_stemming_ignores_case(self):
+        """Without the stemmer, a change of case alone is not a mismatch"""
+        grader = SimilarityGrader(
+            algorithm="rouge1",
+        )
+        result = await grader.aevaluate(
+            reference_response="The Eiffel Tower is in Paris",
+            response="the eiffel tower is in paris",
+            use_stemmer=False,
+        )
+
+        assert result.score == 1.0
+
+    @pytest.mark.asyncio
+    async def test_rouge3_ignores_case(self):
+        """ROUGE-3 scores the same text in another case as a perfect match"""
+        grader = SimilarityGrader(
+            algorithm="rouge3",
+        )
+        result = await grader.aevaluate(
+            reference_response="The Eiffel Tower is in Paris",
+            response="the eiffel tower is in paris",
+        )
+
+        assert result.score == 1.0
+
+
 class TestROUGEWithStemming:
     """Test ROUGE with stemming enabled/disabled"""
 
