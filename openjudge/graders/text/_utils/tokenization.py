@@ -47,6 +47,7 @@ _ALL_PUNCTUATION = set(string.punctuation) | CJK_PUNCTUATION
 
 # ---------------------------------------------------------------------------
 # Default stop-words (Chinese high-frequency function words)
+# Negations (不, 没, 没有) are left out: removing them makes opposite answers match.
 # ---------------------------------------------------------------------------
 _DEFAULT_STOPWORDS: Set[str] = {
     "的",
@@ -57,7 +58,6 @@ _DEFAULT_STOPWORDS: Set[str] = {
     "有",
     "和",
     "就",
-    "不",
     "人",
     "都",
     "一",
@@ -72,7 +72,6 @@ _DEFAULT_STOPWORDS: Set[str] = {
     "你",
     "会",
     "着",
-    "没有",
     "看",
     "好",
     "自己",
@@ -113,7 +112,6 @@ _DEFAULT_STOPWORDS: Set[str] = {
     "如果",
     "应该",
     "可能",
-    "没",
     "吗",
     "呢",
     "吧",
