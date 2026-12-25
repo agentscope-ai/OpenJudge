@@ -98,11 +98,12 @@ target_endpoints:
 
   # Example: DeepSeek model with tool-augmented mode
   # The same model but with web search capability. The model can autonomously
-  # search the web via Tavily API to find and verify real papers before
+  # search the web via Keenable or Tavily to find and verify real papers before
   # recommending them. This allows direct comparison of hallucination rates
   # between bare mode and tool-augmented mode for the same model.
   # Search runs in this cookbook's local tool loop using the configured model
-  # and Tavily's HTTP API. It requires a Tavily key; no coding-agent CLI is needed.
+  # and the search provider's HTTP API. It requires a Keenable or Tavily key; no
+  # coding-agent CLI is needed.
   deepseek_with_tools:
     base_url: "https://api.deepseek.com/v1"
     api_key: "${DEEPSEEK_API_KEY}"
@@ -113,6 +114,15 @@ target_endpoints:
       # [Required to enable] Set to true to activate tool-augmented mode.
       enabled: true
 
+      # [Optional] "keenable" or "tavily". If unset, it follows the available key:
+      # keys in this file come before environment variables, and Keenable comes
+      # before Tavily. Set it when you compare runs, so they use the same search.
+      # search_provider: "keenable"
+
+      # [Optional] Keenable API key for web search. Supports ${ENV_VAR} format.
+      # Falls back to KEENABLE_API_KEY environment variable if not set.
+      keenable_api_key: "${KEENABLE_API_KEY}"
+
       # [Optional] Tavily API key for web search. Supports ${ENV_VAR} format.
       # Falls back to TAVILY_API_KEY environment variable if not set.
       tavily_api_key: "${TAVILY_API_KEY}"
@@ -122,6 +132,7 @@ target_endpoints:
       max_iterations: 10
 
       # [Optional, default="advanced"] Tavily search depth: "basic" or "advanced".
+      # Not used by Keenable.
       search_depth: "advanced"
 
 # =============================================================================
