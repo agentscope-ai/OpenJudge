@@ -125,7 +125,7 @@ class TrajectoryStepEfficiencyGrader(BaseGrader):
                     obs_redundant = True
 
             # Check action redundancy
-            function = action.get("function", {})
+            function = action.get("function", action)
             name = function.get("name", "")
             args = function.get("arguments", "{}")
             try:

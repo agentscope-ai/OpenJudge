@@ -122,6 +122,10 @@ Detects repetitive or similar actions in agent sequences.
 
 **Evaluation criteria:** Compares all pairs of action signatures for similarity.
 
+Assistant `tool_calls` can provide `name` and `arguments` directly or inside `function`.
+Both formats produce the same action signatures and are also supported by
+`ToolUsageEfficiencyGrader` and `TrajectoryStepEfficiencyGrader`.
+
 **Parameters:**
 
 | Parameter | Type | Required | Description |

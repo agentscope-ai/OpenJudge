@@ -98,7 +98,7 @@ class ActionLoopDetectionGrader(BaseGrader):
         # Extract action signatures (function name + key arguments)
         action_signatures = []
         for action, _ in action_obs_pairs:
-            function = action.get("function", {})
+            function = action.get("function", action)
             signature = function.get("name", "")
             # Add key argument values to signature
             raw_args = function.get("arguments", "")
