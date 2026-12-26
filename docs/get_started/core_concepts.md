@@ -66,8 +66,8 @@ contains_grader = FunctionGrader(contains_reference)
 - **LLM-Based graders**: For subjective, qualitative evaluations using the [LLMGrader](https://github.com/agentscope-ai/OpenJudge/blob/main/openjudge/graders/llm_grader.py), these graders leverage large language models to perform sophisticated evaluations. These graders can assess complex qualities like helpfulness, safety, or coherence by using natural language understanding. This approach is best suited for qualitative analysis where nuanced understanding is required, such as evaluating the helpfulness of responses, detecting subtle hallucinations, or assessing the quality of creative content.
 
 ```python
-# An LLM grader that evaluates helpfulness of responses
-helpfulness_grader = HelpfulnessGrader(model=OpenAIChatModel("qwen3-32b"))
+# An LLM grader that evaluates response correctness
+correctness_grader = CorrectnessGrader(model=OpenAIChatModel("qwen3-32b"))
 ```
 
 ### Evaluation Modes
@@ -139,9 +139,11 @@ The [GradingRunner](https://github.com/agentscope-ai/OpenJudge/blob/main/openjud
 To better understand how Runners use Graders, let's look at a complete configuration example:
 
 ```python
+import asyncio
+
 from openjudge.runner.grading_runner import GradingRunner
 from openjudge.runner.aggregator.weighted_sum_aggregator import WeightedSumAggregator
-from openjudge.graders.common.helpfulness import HelpfulnessGrader
+from openjudge.graders.common.correctness import CorrectnessGrader
 from openjudge.graders.common.relevance import RelevanceGrader
 from openjudge.models.openai_chat_model import OpenAIChatModel
 
@@ -161,19 +163,19 @@ data = [
 
 # Configure graders with mappers to connect your data fields
 graders = {
-    "helpfulness": {
-        "grader": HelpfulnessGrader(model=OpenAIChatModel("qwen3-32b")),
-        "mapper": {"question": "query", "answer": "response"}
+    "correctness": {
+        "grader": CorrectnessGrader(model=OpenAIChatModel("qwen3-32b")),
+        "mapper": {"query": "query", "response": "response", "reference_response": "reference_answer"}
     },
     "relevance": {
         "grader": RelevanceGrader(model=OpenAIChatModel("qwen3-32b")),
-        "mapper": {"q": "query", "a": "response", "ref": "reference_answer"}
+        "mapper": {"query": "query", "response": "response"}
     }
 }
 
 # Configure aggregators to combine results
 aggregators = [
-    WeightedSumAggregator(weights={"helpfulness": 0.6, "relevance": 0.4})
+    WeightedSumAggregator(name="overall", weights={"correctness": 0.6, "relevance": 0.4})
 ]
 
 # Run evaluation with concurrency control
@@ -182,7 +184,7 @@ runner = GradingRunner(
     aggregators=aggregators,
     max_concurrency=5
 )
-results = await runner.arun(data)
+results = asyncio.run(runner.arun(data))
 ```
 
 This example demonstrates several key concepts that are essential to understanding how Runners use Graders:
@@ -192,18 +194,18 @@ This example demonstrates several key concepts that are essential to understandi
 The GradingRunner's mapper functionality allows you to transform your data fields to match the parameter names expected by your graders. Since your input data may not have the exact field names that your graders expect, mappers provide a way to map between your data structure and the grader's expected inputs.
 
 In the example above:
-- The HelpfulnessGrader expects inputs named "question" and "answer", but our data has fields named "query" and "response", so the mapper `{"question": "query", "answer": "response"}` connects them.
-- The RelevanceGrader expects inputs named "q", "a", and "ref", so the mapper `{"q": "query", "a": "response", "ref": "reference_answer"}` maps our data fields to the grader's expected inputs.
+- Both graders receive `query` and `response` from the corresponding dataset fields.
+- The correctness mapper also passes `reference_answer` as `reference_response`.
 
 Types of mappers include:
-- Dictionary mappers for simple key-value mappings (e.g., `{"question": "query", "answer": "response"}`)
+- Dictionary mappers for simple key-value mappings (e.g., `{"reference_response": "reference_answer"}`)
 - Callable mappers for custom functions that transform data in more complex ways
 
 #### Aggregation Configuration
 
 After running multiple graders, you might want to combine their results into a single score. The [aggregator submodule](https://github.com/agentscope-ai/OpenJudge/tree/main/openjudge/runner/aggregator/) provides components that take multiple grader results and combine them into a unified result:
 
-- **WeightedSumAggregator**: Combining results using weighted averages. In our example, we assign 60% weight to helpfulness and 40% to relevance: `WeightedSumAggregator(weights={"helpfulness": 0.6, "relevance": 0.4})`
+- **WeightedSumAggregator**: Combining results using weighted averages. In our example, we assign 60% weight to correctness and 40% to relevance: `WeightedSumAggregator(name="overall", weights={"correctness": 0.6, "relevance": 0.4})`
 - **MaxAggregator**: Taking the maximum score among all graders
 - **MinAggregator**: Taking the minimum score among all graders
 
