@@ -17,27 +17,25 @@ Validation compares your grader's judgments against known ground truth. Run your
 
 Validate against public benchmarks with standardized ground truth. This approach works well when you need reproducible results, want to compare with published baselines, or need quick validation for general-purpose graders without collecting custom data. We currently support **[RewardBench2](rewardbench2.md)** for multi-domain response quality evaluation and **[Reference Hallucination Arena](ref_hallucination_arena.md)** for evaluating LLM reference recommendation accuracy, with MT-Bench and AlpacaEval coming soon.
 
-**Example:**
+**Example:** To see how accuracy is calculated without downloading a benchmark, use three labeled samples. Exact matching misses the equivalent answers `four` and `4`, so two of the three predictions agree with the labels.
 
 ```python
-from openjudge.graders.llm_grader import LLMGrader
-from openjudge.models import OpenAIChatModel
-from openjudge.runner import GradingRunner
+import asyncio
 
-# Create grader
-model = OpenAIChatModel(model="qwen3-32b")
-grader = LLMGrader(name="my_grader", model=model)
+from openjudge.analyzer.validation.accuracy_analyzer import AccuracyAnalyzer
+from openjudge.graders.text.string_match import StringMatchGrader
+from openjudge.runner.grading_runner import GradingRunner
 
-# Run on benchmark
-runner = GradingRunner(grader_configs={"my_grader": grader})
-results = await runner.arun(rewardbench2_dataset)
-
-# Analyze accuracy
-from openjudge.analyzer import ValidationAnalyzer
-analyzer = ValidationAnalyzer()
-report = analyzer.analyze(dataset=rewardbench2_dataset, grader_results=results["my_grader"])
-
-print(f"Accuracy: {report.metadata['accuracy']:.2%}")
+# Each label says whether the response should be accepted.
+dataset = [
+    {"response": "Paris", "reference_response": "Paris", "label": 1},
+    {"response": "Rome", "reference_response": "Paris", "label": 0},
+    {"response": "four", "reference_response": "4", "label": 1},
+]
+runner = GradingRunner(grader_configs={"exact": StringMatchGrader()})
+results = asyncio.run(runner.arun(dataset))
+report = AccuracyAnalyzer().analyze(dataset=dataset, grader_results=results["exact"])
+print(f"Accuracy: {report.accuracy:.2%}")  # 66.67%
 ```
 
 ### Approach 2: Custom Validation
