@@ -73,7 +73,7 @@ class ToolUsageEfficiencyGrader(BaseGrader):
 
     def _extract_tool_signature(self, action: Dict[str, Any]) -> str:
         """Extract a normalized tool call signature for comparison."""
-        function = action.get("function", {})
+        function = action.get("function", action)
         name = function.get("name", "")
         args = parse_tool_arguments(function.get("arguments", "{}"))
         # Preserve argument types and boundaries while ignoring object key order at every depth.
@@ -137,7 +137,7 @@ class ToolUsageEfficiencyGrader(BaseGrader):
         # 3. Calculate tool diversity
         tool_names = []
         for action, _ in action_obs_pairs:
-            function = action.get("function", {})
+            function = action.get("function", action)
             tool_names.append(function.get("name", "unknown"))
         unique_tools = len(set(tool_names))
         total_tools = len(tool_names)
