@@ -120,6 +120,24 @@ class TestExtractPythonCodeBlocks:
         assert blocks == ['# docs at ```usage``` section\ndef f():\n    return "```nested```"']
         assert skipped == 0
 
+    @pytest.mark.parametrize("opening", ["1. Run:\n\n   ```python", "1. ```python"])
+    def test_list_item_indentation_removed(self, opening):
+        """Code inside a list item loses the indentation of the item"""
+        text = opening + "\n   import os\n\n   if os:\n       print(os)\n\n   ```"
+        blocks, _ = extract_python_code_blocks(text)
+        assert blocks == ["import os\n\nif os:\n    print(os)"]
+
+    def test_code_indented_less_than_fence_kept(self):
+        """Unindented code between indented fences is left as written"""
+        text = "  ```python\ndef f():\n    if True:\n        pass\n  ```"
+        blocks, _ = extract_python_code_blocks(text)
+        assert blocks == ["def f():\n    if True:\n        pass"]
+
+    def test_indentation_between_unindented_fences_kept(self):
+        """Indentation written between unindented fences belongs to the code"""
+        blocks, _ = extract_python_code_blocks("```python\n    a = 1\n    b = 2\n```")
+        assert blocks == ["    a = 1\n    b = 2"]
+
 
 @pytest.mark.unit
 class TestExtractFirstPythonCode:
@@ -138,6 +156,10 @@ class TestExtractFirstPythonCode:
     def test_crlf_fences_extracted(self):
         """CRLF fences still extract; the trailing \r stays in the content"""
         assert extract_first_python_code("```python\r\nprint(1)\r\n```") == "print(1)\r"
+
+    def test_list_item_indentation_removed(self):
+        """A block inside a list item yields runnable code"""
+        assert extract_first_python_code("- x\n\n  ```python\n  a = 1\n  b = 2\n  ```") == "a = 1\nb = 2"
 
     def test_untagged_fallback(self):
         """A plain fence is used when no tagged python fence exists"""

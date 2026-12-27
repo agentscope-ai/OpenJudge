@@ -156,6 +156,18 @@ class DataProcessor:
         assert result.metadata["valid_blocks"] == 1
 
     @pytest.mark.asyncio
+    async def test_indented_fence_in_list_item_is_valid(self):
+        """Test that a fence indented under a list item is checked without its indentation"""
+        grader = SyntaxCheckGrader()
+
+        response = "1. Read it:\n\n   ```python\n   import os\n   print(os.getcwd())\n   ```\n"
+
+        result = await grader.aevaluate(response=response)
+
+        assert result.score == 1.0
+        assert result.metadata["syntax_errors"] == []
+
+    @pytest.mark.asyncio
     async def test_non_python_fence_skipped_not_paired(self):
         """Regression: a non-Python fence must not let its closing marker
         pair with the next opening fence, capturing the prose in between as
