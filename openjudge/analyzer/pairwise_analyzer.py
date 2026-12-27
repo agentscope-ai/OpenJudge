@@ -11,6 +11,7 @@ Classes:
 """
 
 import math
+from collections.abc import Mapping
 from typing import Any, Dict, List, Tuple
 
 from pydantic import Field
@@ -94,6 +95,7 @@ class PairwiseAnalyzer(BaseAnalyzer):
         This method processes the grader results from pairwise comparisons,
         counting wins for each model and computing win rates and rankings.
         Only comparisons between two distinct configured models enter the counts.
+        Rows with missing or non-mapping metadata are skipped.
 
         The score interpretation:
         - score >= 0.5: model_a wins
@@ -132,6 +134,8 @@ class PairwiseAnalyzer(BaseAnalyzer):
 
         # Use zip to pair results with metadata in one pass
         for metadata, result in zip(metadata_list, grader_results):
+            if not isinstance(metadata, Mapping):
+                continue
             model_a = metadata.get("model_a")
             model_b = metadata.get("model_b")
 
