@@ -32,6 +32,22 @@ class TestPairwiseAnalyzer:
         assert result.metadata["skipped_results"] == 3
         assert result.metadata["coverage_rate"] == 0.25
 
+    @pytest.mark.parametrize("metadata", [None, ["a", "b"], "a vs b"])
+    def test_analyze_skips_non_mapping_metadata(self, metadata: object) -> None:
+        """A malformed row must not prevent scoring the next model pair."""
+        dataset = [{"metadata": metadata}, {"metadata": {"model_a": "a", "model_b": "b"}}]
+        results = [
+            GraderScore(name="pairwise", score=1.0, reason="no model pair"),
+            GraderScore(name="pairwise", score=0.0, reason="b wins"),
+        ]
+
+        result = PairwiseAnalyzer(model_names=["a", "b"]).analyze(dataset, results)
+
+        assert result.total_comparisons == 1
+        assert result.win_rates == {"a": 0.0, "b": 1.0}
+        assert result.metadata["skipped_results"] == 1
+        assert result.metadata["coverage_rate"] == 0.5
+
     def test_analyze_counts_only_valid_comparisons(self):
         """Test analyze method excludes failed comparisons from the total but reports them."""
         dataset = [
