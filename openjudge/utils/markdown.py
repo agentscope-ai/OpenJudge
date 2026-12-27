@@ -27,7 +27,30 @@ PYTHON_FENCE_TAGS = frozenset({"", "python", "py", "python3"})
 # mid-line — inside a Python comment or string literal such as
 # s = "```" — must NOT close the block, or everything after it would be
 # silently dropped from extraction (second review follow-up on #209).
-_FENCED_BLOCK_PATTERN = re.compile(r"```([^\n`]*)\s*\n(.*?)(?:\n\s*|^[ \t]*)```", re.DOTALL | re.MULTILINE)
+# The last group is the closing fence's indentation (see _find_fenced_blocks).
+_FENCED_BLOCK_PATTERN = re.compile(r"```([^\n`]*)\s*\n(.*?)(?:\n\s*)?^([ \t]*)```", re.DOTALL | re.MULTILINE)
+
+
+def _find_fenced_blocks(text: str) -> List[Tuple[str, str]]:
+    """Find the fenced blocks in ``text``.
+
+    A block inside a list item is indented as a whole, and that indentation is
+    not part of its code. It is read from the closing fence, because the opening
+    one can follow the list marker (``1. ```python``). Code with a line indented
+    less than the closing fence is returned as written.
+
+    Args:
+        text: Response text that may contain markdown-style fenced blocks.
+
+    Returns:
+        List of (tag, content) tuples in document order.
+    """
+    blocks = []
+    for tag, content, indent in _FENCED_BLOCK_PATTERN.findall(text):
+        if all(line.startswith(indent) for line in content.split("\n") if line.strip()):
+            content = re.sub(f"^{indent}", "", content, flags=re.MULTILINE)
+        blocks.append((tag, content))
+    return blocks
 
 
 def extract_python_code_blocks(text: str) -> Tuple[List[str], int]:
@@ -50,7 +73,7 @@ def extract_python_code_blocks(text: str) -> Tuple[List[str], int]:
         >>> blocks, skipped
         (['print(1)'], 1)
     """
-    fenced = _FENCED_BLOCK_PATTERN.findall(text)
+    fenced = _find_fenced_blocks(text)
     python_blocks = [content for tag, content in fenced if tag.strip().lower() in PYTHON_FENCE_TAGS]
     return python_blocks, len(fenced) - len(python_blocks)
 
@@ -77,7 +100,7 @@ def extract_first_python_code(text: str) -> Optional[str]:
         >>> extract_first_python_code("```\nplain\n```\n```python\nprint(1)\n```")
         'print(1)'
     """
-    fenced = _FENCED_BLOCK_PATTERN.findall(text)
+    fenced = _find_fenced_blocks(text)
     tagged = [content for tag, content in fenced if tag.strip() and tag.strip().lower() in PYTHON_FENCE_TAGS]
     if tagged:
         return tagged[0]
