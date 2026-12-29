@@ -41,10 +41,12 @@ class ReasoningFormatGrader(BaseGrader):
             strategy=strategy,
         )
         self.think_token = think_token
-        self.think_pattern = re.compile(f"<{self.think_token}>.*?</{self.think_token}>", flags=re.DOTALL)
+        escaped_think = re.escape(think_token)
+        self.think_pattern = re.compile(f"<{escaped_think}>.*?</{escaped_think}>", flags=re.DOTALL)
 
         self.answer_token = answer_token
-        self.answer_pattern = re.compile(f"<{self.answer_token}>.*?</{self.answer_token}>", flags=re.DOTALL)
+        escaped_answer = re.escape(answer_token)
+        self.answer_pattern = re.compile(f"<{escaped_answer}>.*?</{escaped_answer}>", flags=re.DOTALL)
 
     # pylint: disable=unused-argument
     async def _aevaluate(self, response: str, *args: Any, **kwargs: Any) -> GraderScore:
