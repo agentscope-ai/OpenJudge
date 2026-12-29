@@ -267,8 +267,8 @@ Validates that responses follow a specific reasoning format with `<think>` and `
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `response` | str | Yes | The text to validate |
-| `think_token` | str | No | Thinking tag name (default: "think") |
-| `answer_token` | str | No | Answer tag name (default: "answer") |
+| `think_token` | str | No | Literal thinking tag name (default: "think") |
+| `answer_token` | str | No | Literal answer tag name (default: "answer") |
 
 **Scoring:**
 - **1.0**: Both `<think>` and `<answer>` tags present
