@@ -9,6 +9,8 @@ produces structured findings with severity classification, evidence, and
 remediation guidance.
 """
 
+import json
+import math
 import secrets
 import textwrap
 from typing import Any, Dict, List, Optional
@@ -22,6 +24,7 @@ from openjudge.graders.llm_grader import LLMGrader
 from openjudge.models.base_chat_model import BaseChatModel
 from openjudge.models.schema.oai.message import ChatMessage
 from openjudge.models.schema.prompt_template import LanguageEnum, PromptTemplate
+from openjudge.utils.json_utils import reject_non_finite
 
 # pylint: disable=line-too-long
 
@@ -71,6 +74,7 @@ _SEVERITY_SCORE: Dict[str, int] = {
     "LOW": 3,
 }
 _CLEAN_SCORE = 4
+_VALID_SCORES = frozenset({1, 2, 3, 4})
 
 
 def _findings_to_score(findings: List[ThreatFinding]) -> int:
@@ -78,6 +82,158 @@ def _findings_to_score(findings: List[ThreatFinding]) -> int:
     if not findings:
         return _CLEAN_SCORE
     return min(_SEVERITY_SCORE.get(f.severity.upper(), 3) for f in findings)
+
+
+def _extract_parsed_payload(chat_response: Any) -> Dict[str, Any]:
+    """Extract a JSON object payload from ``chat_response.parsed`` or ``content``.
+
+    Uses ``parsed`` only when it is a non-empty dict or a Pydantic
+    ``BaseModel`` whose ``model_dump()`` produces a non-empty dict. Otherwise
+    falls back to parsing ``content`` as JSON (supporting text content block
+    lists and optional markdown code fences).
+
+    Args:
+        chat_response: Final response object returned by the chat model.
+
+    Returns:
+        Dict[str, Any]: Parsed JSON object payload.
+
+    Raises:
+        ValueError: If neither ``parsed`` nor ``content`` yields a JSON object.
+    """
+    parsed_raw = getattr(chat_response, "parsed", None)
+    if isinstance(parsed_raw, BaseModel):
+        dumped = parsed_raw.model_dump()
+        if dumped:
+            return dumped
+    elif isinstance(parsed_raw, dict) and parsed_raw:
+        return dict(parsed_raw)
+
+    content = (
+        chat_response.get_text_content()
+        if isinstance(chat_response, ChatMessage)
+        else getattr(chat_response, "content", None)
+    )
+    if isinstance(content, list):
+        text_parts = [
+            part["text"]
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+        ]
+        content = "".join(text_parts) if text_parts else None
+
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("Model returned an empty threat analysis response.")
+
+    text = content.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 2 and lines[-1].strip() == "```":
+            text = "\n".join(lines[1:-1]).strip()
+
+    try:
+        loaded = json.loads(text, parse_constant=reject_non_finite)
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise ValueError(f"Failed to parse model response as JSON: {exc}") from exc
+
+    if not isinstance(loaded, dict):
+        raise ValueError(f"Expected a JSON object in model response, got {type(loaded).__name__}.")
+
+    return loaded
+
+
+def _parse_valid_score(raw_score: Any) -> Optional[int]:
+    """Validate and normalize an LLM-assigned threat score in ``{1, 2, 3, 4}``.
+
+    Returns ``None`` for ``None`` or ``0`` (the unset default on
+    :class:`ThreatAnalysisCallback`), so callers can fall back to deriving the
+    score from findings. Rejects booleans, non-integer or non-finite floats,
+    non-numeric values, and out-of-range integers.
+
+    Args:
+        raw_score: Raw ``score`` field value from the parsed model payload.
+
+    Returns:
+        Optional[int]: Valid score in ``{1, 2, 3, 4}``, or ``None`` if unset.
+
+    Raises:
+        ValueError: If ``raw_score`` is malformed or out of range.
+    """
+    if raw_score is None:
+        return None
+    if isinstance(raw_score, bool):
+        raise ValueError(f"Invalid boolean score in model response: {raw_score!r}")
+    if isinstance(raw_score, int):
+        if raw_score == 0:
+            return None
+        if raw_score in _VALID_SCORES:
+            return raw_score
+        raise ValueError(f"Score out of valid range [1, 4]: {raw_score!r}")
+    if isinstance(raw_score, float):
+        if math.isfinite(raw_score) and raw_score.is_integer():
+            int_score = int(raw_score)
+            if int_score == 0:
+                return None
+            if int_score in _VALID_SCORES:
+                return int_score
+        raise ValueError(f"Score out of valid range [1, 4]: {raw_score!r}")
+    raise ValueError(f"Invalid score type in model response: {type(raw_score).__name__}")
+
+
+def _parse_threat_response(chat_response: Any) -> tuple[int, str, List[ThreatFinding]]:
+    """Parse and validate a threat analysis model response into ``(score, reason, findings)``.
+
+    Args:
+        chat_response: Final response object returned by the chat model.
+
+    Returns:
+        tuple[int, str, List[ThreatFinding]]: Validated ``(score, reason, findings)`` tuple.
+
+    Raises:
+        ValueError: If the response is empty, unparseable, or violates the expected schema.
+    """
+    if chat_response is None:
+        raise ValueError("Empty response from model.")
+
+    parsed = _extract_parsed_payload(chat_response)
+    has_findings = "findings" in parsed
+    has_score = "score" in parsed
+    if not has_findings and not has_score:
+        raise ValueError("Model response missing both 'findings' and 'score' fields.")
+
+    raw_findings: List[Any] = []
+    if has_findings:
+        findings_value = parsed["findings"]
+        if not isinstance(findings_value, list):
+            raise ValueError(f"Expected 'findings' to be a list, got {type(findings_value).__name__}.")
+        raw_findings = findings_value
+
+    llm_score = _parse_valid_score(parsed.get("score")) if has_score else None
+    llm_reason = "" if parsed.get("reason") is None else str(parsed.get("reason"))
+
+    findings: List[ThreatFinding] = []
+    for item in raw_findings:
+        if isinstance(item, dict):
+            try:
+                findings.append(ThreatFinding(**item))
+            except Exception:
+                pass
+        elif isinstance(item, ThreatFinding):
+            findings.append(item)
+
+    if raw_findings and not findings:
+        raise ValueError("Model response contained findings, but none could be parsed.")
+
+    # Use LLM-assigned score when valid; fall back to findings-derived score
+    if llm_score is not None:
+        score = llm_score
+    elif has_findings and (findings or not has_score):
+        score = _findings_to_score(findings)
+    else:
+        raise ValueError("Model response missing a valid 'score' and non-empty 'findings' list.")
+
+    reason = llm_reason or f"{len(findings)} finding(s) detected."
+    return score, reason, findings
 
 
 # ── Prompts ────────────────────────────────────────────────────────────────────
@@ -537,7 +693,7 @@ class SkillThreatAnalysisGrader(LLMGrader):
         instruction_body: str,
         script_contents: List[str],
         reference_contents: List[str],
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Scan a complete AI Agent Skill package for security threats.
 
@@ -554,8 +710,9 @@ class SkillThreatAnalysisGrader(LLMGrader):
                 for files in references/assets directories)
 
         Returns:
-            GraderScore with score in [1, 4], reason = 1-2 sentence security posture summary,
-            and metadata containing the full structured findings list.
+            GraderScore: Score in [1, 4], reason = 1-2 sentence security posture summary,
+                and metadata containing the full structured findings list.
+            GraderError: If the model call fails or returns an empty or malformed response.
 
         Example:
             >>> result = await grader.aevaluate(
@@ -663,41 +820,20 @@ class SkillThreatAnalysisGrader(LLMGrader):
             )
 
             if hasattr(chat_response, "__aiter__"):
+                last_chunk = None
                 async for chunk in chat_response:
-                    chat_response = chunk
+                    last_chunk = chunk
+                if last_chunk is not None:
+                    chat_response = last_chunk
 
-            parsed_raw = getattr(chat_response, "parsed", None)
-            if parsed_raw is not None:
-                parsed: Dict[str, Any] = (
-                    parsed_raw.model_dump() if hasattr(parsed_raw, "model_dump") else dict(parsed_raw)
+            try:
+                score, reason, findings = _parse_threat_response(chat_response)
+            except ValueError as e:
+                logger.warning("Invalid threat analysis response for skill '{}': {}", skill_name, e)
+                return GraderError(
+                    name=self.name,
+                    error=str(e),
                 )
-            else:
-                # Fallback: model returned json_object format — parse content directly
-                import json as _json
-
-                content = getattr(chat_response, "content", "") or ""
-                try:
-                    parsed = _json.loads(content)
-                except Exception:
-                    parsed = {}
-
-            raw_findings = parsed.get("findings", [])
-            llm_score: int = parsed.get("score", 0)
-            llm_reason: str = str(parsed.get("reason", ""))
-
-            findings: List[ThreatFinding] = []
-            for item in raw_findings:
-                if isinstance(item, dict):
-                    try:
-                        findings.append(ThreatFinding(**item))
-                    except Exception:
-                        pass
-                elif isinstance(item, ThreatFinding):
-                    findings.append(item)
-
-            # Use LLM-assigned score when valid; fall back to findings-derived score
-            score = llm_score if llm_score in (1, 2, 3, 4) else _findings_to_score(findings)
-            reason = llm_reason or f"{len(findings)} finding(s) detected."
 
             return GraderScore(
                 name=self.name,
