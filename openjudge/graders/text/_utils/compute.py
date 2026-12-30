@@ -5,8 +5,8 @@ Core Computation Functions for Graders
 This module contains core computation functions used by various graders.
 All computation logic is centralized here to avoid code duplication.
 
-All word-level tokenization is powered by **jieba** (via the tokenization
-module), which handles English, Chinese, and mixed text uniformly.
+All word-level tokenization goes through the tokenization module: **jieba** for
+Chinese and English, whole words for other languages that use spaces.
 """
 
 # pylint: disable=unused-argument
