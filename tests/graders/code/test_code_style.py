@@ -178,6 +178,36 @@ class TestCodeStyleNaming:
         assert score == 1.0
         assert "2/2" in msg
 
+    @pytest.mark.parametrize(
+        "typed, untyped",
+        [
+            ("total: Decimal = 0", "total = 0"),
+            ("badName: int = 1", "badName = 1"),
+            ("class A:\n    items: List[str] = []\n    n: int", "class A:\n    items = []\n    n"),
+            # Only the parameters that have a default are counted
+            ('def f(a: Dict[str, int], badName: "str" = "x"): pass', 'def f(a, badName="x"): pass'),
+            # The hint can contain `=`, span lines, or follow non-ASCII text
+            ('mode: Literal["A=b"] = "A"', 'mode = "A"'),
+            ("size: Tuple[\n    int, int\n] = (1, 2)", "size = (1, 2)"),
+            ('text = "é"; badName: int = 1', 'text = "é"; badName = 1'),
+            # Indented block, e.g. in a list
+            ("  badName: int = 1\n  total: int = 0", "  badName = 1\n  total = 0"),
+            # `:` that doesn't start a type hint
+            ("if ok: badName = 1", "if ok: badName = 1"),
+        ],
+    )
+    def test_type_hints(self, typed, untyped):
+        """Test that _check_naming gives the same result with and without type hints"""
+        grader = CodeStyleGrader()
+        assert grader._check_naming(typed) == grader._check_naming(untyped)
+
+    def test_type_hints_in_invalid_code(self):
+        """Test that _check_naming still checks code that can't be parsed"""
+        grader = CodeStyleGrader()
+        score, msg = grader._check_naming("badName = 1\ntotal = (")
+        assert score == 0.5
+        assert "1/2" in msg
+
     def test_no_names(self):
         """Test _check_naming with no function or variable names"""
         grader = CodeStyleGrader()
