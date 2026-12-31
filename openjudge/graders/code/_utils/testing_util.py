@@ -21,7 +21,10 @@ from datetime import datetime
 from enum import Enum
 
 # for capturing the stdout
-from io import StringIO
+from io import BytesIO, StringIO
+
+# used for running the code as a module
+from types import ModuleType
 
 # used for testing the code that reads from input
 from typing import Any
@@ -29,7 +32,6 @@ from unittest.mock import mock_open, patch
 
 import numpy as np
 from loguru import logger
-from pyext import RuntimeModule
 
 
 def truncatefn(s, length=300):
@@ -138,6 +140,23 @@ def clean_traceback(error_traceback):
     return error_traceback
 
 
+def load_module_from_string(name: str, source: str) -> ModuleType:
+    """
+    Execute source code as the body of a new module.
+
+    Args:
+        name (str): Name of the module
+        source (str): Python source code
+
+    Returns:
+        ModuleType: The module holding what the code defines
+    """
+    module = ModuleType(name)
+    sys.modules[name] = module  # dataclasses look up the module of a class there
+    exec(source, module.__dict__)
+    return module
+
+
 # pylint: disable=too-many-statements, too-many-return-statements
 def run_test(in_outs, test=None, timeout=15):
     """
@@ -212,6 +231,13 @@ import json
 sys.setrecursionlimit(6*10**5)
 """
 
+    # Python accepts __future__ imports only at the top, before the imports above
+    lines = test.split("\n")
+    future_imports = [line for line in lines if line.startswith("from __future__ import ")]
+    if future_imports:
+        sol = "\n".join([*future_imports, sol])
+        test = "\n".join(line for line in lines if line not in future_imports)
+
     logger.debug(f"loading test code = {datetime.now().time()}")
 
     if which_type == CODE_TYPE.call_based:
@@ -219,7 +245,7 @@ sys.setrecursionlimit(6*10**5)
         logger.debug(f"sol = {sol}")
         signal.alarm(timeout)
         try:
-            tmp_sol = RuntimeModule.from_string("tmp_sol", "", sol)
+            tmp_sol = load_module_from_string("tmp_sol", sol)
             tmp = tmp_sol if "class Solution" not in test else tmp_sol.Solution()
             signal.alarm(0)
         except Exception as e:
@@ -278,7 +304,7 @@ sys.setrecursionlimit(6*10**5)
         method_name = "code"
         signal.alarm(timeout)
         try:
-            tmp_sol = RuntimeModule.from_string("tmp_sol", "", sol)
+            tmp_sol = load_module_from_string("tmp_sol", sol)
             tmp = tmp_sol
             signal.alarm(0)
         except Exception as e:
@@ -311,7 +337,7 @@ sys.setrecursionlimit(6*10**5)
             "error": repr(error_info),
             # "error_code": -1,
             # "error_message": "Unable to extract code",
-            "traceback": clean_traceback(error_traceback),
+            "traceback": clean_traceback(traceback.format_exc()),
         }
 
     for index, inputs in enumerate(in_outs["inputs"]):
@@ -331,24 +357,10 @@ sys.setrecursionlimit(6*10**5)
         else:
             raw_inputs = truncatefn(raw_inputs)
             raw_outputs = truncatefn(raw_outputs, 200)
-        # JSON forces dictionaries to have string keys; this undoes this (assuming a singleton list)
+        # JSON forces dictionaries to have string keys; this undoes this for the first argument
         try:
             if isinstance(inputs[0], dict):
-                inputs = [{int(k): v for k, v in inputs[0].items()}]
-        except Exception:
-            pass
-        try:
-            if isinstance(in_outs["outputs"][index], dict):
-                in_outs["outputs"][index] = [
-                    {int(k): v for k, v in in_outs["outputs"][index].items()},
-                ]
-        except Exception:
-            pass
-        try:
-            if isinstance(in_outs["outputs"][index][0], dict):
-                in_outs["outputs"][index] = [
-                    {int(k): v for k, v in in_outs["outputs"][index][0].items()},
-                ]
+                inputs[0] = {int(k): v for k, v in inputs[0].items()}
         except Exception:
             pass
         logger.info(
@@ -364,25 +376,16 @@ sys.setrecursionlimit(6*10**5)
                 raw_true_output = output
 
                 raw_true_output_copy = json.dumps(output)
+                # as in the reference: lists instead of tuples, and strings as dictionary keys
+                output = json.loads(raw_true_output_copy)
                 raw_true_output_copy = truncatefn(
                     raw_true_output_copy,
                     200,
                 )
 
-                # reference sequences are not tuples
-                if isinstance(output, tuple):
-                    output = list(output)
-
-                tmp_result = output == in_outs["outputs"][index]
-                if isinstance(in_outs["outputs"][index], list) and in_outs["outputs"][index]:
-                    tmp_result = tmp_result or (output == in_outs["outputs"][index][0])
-
-                # reference sequences are not tuples
-                try:
-                    if isinstance(output[0], tuple):
-                        tmp_result = tmp_result or ([list(x) for x in output] == in_outs["outputs"][index][0])
-                except Exception:
-                    pass
+                # APPS wraps the expected value in a list of one item
+                expected = in_outs["outputs"][index]
+                tmp_result = expected in (output, [output])
                 results.append(tmp_result)
                 if tmp_result is not True:
                     return results, {
@@ -705,12 +708,14 @@ def call_method(method, inputs):
         inputs = "\n".join(inputs)
 
     inputs_line_iterator = iter(inputs.split("\n"))
+    stdin = StringIO(inputs)
+    stdin.buffer = BytesIO(inputs.encode())
 
     # sys.setrecursionlimit(10000)
 
     # @patch('builtins.input', side_effect=inputs.split("\n"))
     @patch("builtins.open", mock_open(read_data=inputs))
-    @patch("sys.stdin", StringIO(inputs))
+    @patch("sys.stdin", stdin)
     @patch("sys.stdin.readline", lambda *args: next(inputs_line_iterator))
     @patch("sys.stdin.readlines", lambda *args: inputs.split("\n"))
     @patch("sys.stdin.read", lambda *args: inputs)

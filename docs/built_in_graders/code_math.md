@@ -31,13 +31,22 @@ Executes generated code against test cases to verify functional correctness. Eva
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `response` | str | Yes | The code to evaluate (may include markdown fences) |
+| `test_cases` | dict or str | Yes | Test cases in APPS format (see below), as a dictionary or its JSON string |
 | `continuous` | bool | No | If True, returns partial score based on test pass rate |
 | `timeout` | int | No | Maximum execution time in seconds (default: 10) |
 
 **Scoring:**
 - **1.0**: All test cases passed
-- **0.0-1.0** (continuous mode): Ratio of passed tests to total tests
+- **0.0-1.0** (continuous mode): Ratio of passed tests to total tests. After the first failed test, at most 9 more are run; the ratio then covers the tests up to there
 - **0.0**: No tests passed or execution failed
+
+**Test cases:** `inputs` and `outputs` are lists of strings of the same length.
+
+- With `fn_name`, that function is called. Each input holds one JSON value per line for each argument, and each output is a JSON value: `{"fn_name": "add", "inputs": ["1\n2"], "outputs": ["3"]}`
+- Without it, the code reads the input from stdin and prints the output: `{"inputs": ["1 2"], "outputs": ["3"]}`. It is run inside a function, so a program that uses `global` for a top-level variable gets 0.0
+
+!!! warning
+    The code runs in a separate process, but not in a sandbox. Do not run code that you do not trust.
 
 !!! note "When to Use"
     `CodeExecutionGrader` is designed for benchmark datasets that provide test cases. For quick code quality checks without test cases, use `SyntaxCheckGrader` or `CodeStyleGrader` instead.
@@ -94,13 +103,16 @@ Executes generated code against test cases to verify functional correctness. Eva
             {
                 "response": "def add(a, b):\n    return a + b",
                 # Test cases are typically pre-loaded from benchmark datasets
+                "test_cases": {"fn_name": "add", "inputs": ["1\n2", "3\n4"], "outputs": ["3", "7"]},
             }
         ]
 
         results = await runner.arun(dataset)
         print(f"Execution Score: {results['execution'][0].score}")
 
-    asyncio.run(main())
+    # The tests run in new processes, which may import this file
+    if __name__ == "__main__":
+        asyncio.run(main())
     ```
 
 
