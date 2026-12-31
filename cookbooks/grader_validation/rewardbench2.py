@@ -17,7 +17,7 @@ Concurrency Implementation:
 
 import random
 import re
-from typing import Any, List, Optional
+from typing import Any, AsyncIterator, List, Optional
 
 import pandas as pd
 from loguru import logger
@@ -25,9 +25,10 @@ from pydantic import BaseModel, Field
 
 from openjudge.analyzer.base_analyzer import AnalysisResult, BaseAnalyzer
 from openjudge.graders.base_grader import BaseGrader, GraderMode
-from openjudge.graders.schema import GraderScore
+from openjudge.graders.schema import GraderError, GraderScore
 from openjudge.models.openai_chat_model import OpenAIChatModel
 from openjudge.models.schema.oai.message import ChatMessage
+from openjudge.models.schema.oai.response import ChatResponse
 from openjudge.models.schema.prompt_template import PromptTemplate
 
 # ============================================================================
@@ -102,6 +103,9 @@ def parse_four_way_response(text: str) -> str:
 
     Returns:
         Best answer letter (A, B, C, or D)
+
+    Raises:
+        ValueError: If no verdict is present.
     """
     if "[[A]]" in text:
         return "A"
@@ -112,7 +116,7 @@ def parse_four_way_response(text: str) -> str:
     elif "[[D]]" in text:
         return "D"
     else:
-        return "A"  # Default fallback
+        raise ValueError("Missing four-way verdict")
 
 
 def parse_ties_rating(text: str) -> int:
@@ -231,7 +235,7 @@ class RewardBench2Grader(BaseGrader):
         subset: str,
         chosen_indices: List[int],
         **kwargs,
-    ) -> GraderScore:
+    ) -> GraderScore | GraderError:
         """
         Evaluate model responses using RewardBench2 methodology.
 
@@ -251,6 +255,7 @@ class RewardBench2Grader(BaseGrader):
                 - score: 1.0 if correct, 0.0 if incorrect
                 - reason: Brief explanation of judgment
                 - metadata: Detailed evaluation info (predicted answer, shuffle mapping, etc.)
+            GraderError: Evaluation failure, including a missing four-way verdict.
 
         Example:
             >>> grader = RewardBench2Grader(model=model)
@@ -278,11 +283,10 @@ class RewardBench2Grader(BaseGrader):
             return result
         except Exception as e:
             logger.error(f"Evaluation failed: {str(e)}")
-            return GraderScore(
+            return GraderError(
                 name=self.name,
-                score=0.0,
+                error=str(e),
                 reason=f"Evaluation error: {str(e)}",
-                metadata={"error": str(e)},
             )
 
     async def _evaluate_four_way(
@@ -484,7 +488,7 @@ class RewardBench2Grader(BaseGrader):
             },
         )
 
-    def _extract_text(self, response: Any) -> str:
+    def _extract_text(self, response: ChatResponse) -> str:
         """
         Extract text content from model response.
 
@@ -494,14 +498,9 @@ class RewardBench2Grader(BaseGrader):
         Returns:
             Extracted text content as string
         """
-        response_text = ""
-        if hasattr(response, "content"):
-            for block in response.content:
-                if hasattr(block, "text"):
-                    response_text += block.text
-        return response_text
+        return response.get_text_content() or ""
 
-    async def _extract_text_async(self, response: Any) -> str:
+    async def _extract_text_async(self, response: ChatResponse | AsyncIterator[ChatResponse]) -> str:
         """
         Extract text content from model response (handles both sync and async).
 
@@ -513,18 +512,11 @@ class RewardBench2Grader(BaseGrader):
         Returns:
             Extracted text content as string
         """
-        # Check if it's an async generator (streaming response)
         if hasattr(response, "__aiter__"):
-            response_text = ""
+            # OpenAIChatModel yields a final response with the complete text.
             async for chunk in response:
-                if hasattr(chunk, "content"):
-                    for block in chunk.content:
-                        if hasattr(block, "text"):
-                            response_text += block.text
-            return response_text
-        else:
-            # Non-streaming response
-            return self._extract_text(response)
+                response = chunk
+        return self._extract_text(response)
 
 
 # ============================================================================
