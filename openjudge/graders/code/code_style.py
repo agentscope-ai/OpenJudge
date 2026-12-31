@@ -10,13 +10,52 @@ guidelines such as consistent indentation (spaces vs tabs) and proper naming
 conventions (snake_case for functions and variables).
 """
 
+import ast
 import re
+import textwrap
+from itertools import accumulate
 from typing import Any, Dict
 
 from openjudge.evaluation_strategy import BaseEvaluationStrategy
 from openjudge.graders.base_grader import BaseGrader
 from openjudge.graders.schema import GraderMode, GraderScore
 from openjudge.utils.markdown import extract_python_code_blocks
+
+
+def _remove_type_hints(code: str) -> str:
+    """Remove the type hints of variables and parameters from Python code.
+
+    Code that can't be parsed is returned unchanged.
+
+    Args:
+        code: Python source code.
+
+    Returns:
+        The code without type hints, e.g. ``total = 0`` for ``total: int = 0``.
+    """
+    code = textwrap.dedent(code)
+    try:
+        # Positions in the syntax tree are line numbers and byte offsets
+        source = code.encode("utf-8")
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, MemoryError, RecursionError):
+        return code
+
+    line_starts = [0, *accumulate(len(line) for line in source.splitlines(keepends=True))]
+
+    hints = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign):
+            start = line_starts[node.target.end_lineno - 1] + node.target.end_col_offset
+        elif isinstance(node, ast.arg) and node.annotation:
+            start = line_starts[node.lineno - 1] + node.col_offset + len(node.arg.encode("utf-8"))
+        else:
+            continue
+        hints.append((start, line_starts[node.annotation.end_lineno - 1] + node.annotation.end_col_offset))
+
+    for start, end in sorted(hints, reverse=True):
+        source = source[:start] + source[end:]
+    return source.decode("utf-8")
 
 
 class CodeStyleGrader(BaseGrader):
@@ -72,7 +111,7 @@ class CodeStyleGrader(BaseGrader):
         """Check naming conventions"""
         # Simple naming check
         functions = self._function_pattern.findall(code)
-        variables = self._variable_pattern.findall(code)
+        variables = self._variable_pattern.findall(_remove_type_hints(code))
 
         total_names = len(functions) + len(variables)
         if total_names == 0:
