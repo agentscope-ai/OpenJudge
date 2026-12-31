@@ -87,6 +87,7 @@ class CompositeVerifier:
         if ref.doi and order[0] != "crossref":
             order = ["crossref"] + [v for v in order if v != "crossref"]
 
+        statuses = set()
         best_partial: Optional[VerificationResult] = None
 
         for verifier_name in order:
@@ -96,6 +97,7 @@ class CompositeVerifier:
 
             try:
                 result = verifier.verify(ref)
+                statuses.add(result.status)
 
                 if result.status == VerificationStatus.VERIFIED:
                     return result
@@ -107,7 +109,14 @@ class CompositeVerifier:
 
             except Exception as e:
                 logger.debug(f"Verifier {verifier_name} error for '{ref.title[:50]}': {e}")
-                continue
+                statuses.add(VerificationStatus.ERROR)
+
+        if statuses == {VerificationStatus.ERROR}:
+            return VerificationResult(
+                reference=ref,
+                status=VerificationStatus.ERROR,
+                message="All attempted reference lookups failed",
+            )
 
         # Return best partial (with match_detail for per-field stats), or plain NOT_FOUND
         if best_partial:
