@@ -949,14 +949,12 @@ class QuerySpecificRubricGenerator:
             if response_obj.parsed and "score" in response_obj.parsed:
                 score = response_obj.parsed["score"]
                 score = max(self.min_score, min(self.max_score, score))
-            else:
-                score = self.min_score
-
-            return {"scores": [score]}
+                return {"scores": [score]}
 
         except Exception as e:
             logger.error(f"Evaluation failed: {e}")
-            return {"scores": [self.min_score]}
+
+        return {"scores": []}
 
     async def _evaluate_listwise(
         self,
