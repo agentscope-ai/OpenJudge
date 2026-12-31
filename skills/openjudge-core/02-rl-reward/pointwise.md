@@ -35,7 +35,10 @@ reward = result.score  # 1.0 (correct) or 0.0 (wrong)
 
 # Code: test case pass rate
 code_grader = CodeExecutionGrader(timeout=10)
-result = await code_grader.aevaluate(response="def add(a,b): return a+b")
+result = await code_grader.aevaluate(
+    response="def add(a,b): return a+b",
+    test_cases={"fn_name": "add", "inputs": ["1\n2", "3\n4"], "outputs": ["3", "7"]},
+)
 reward = result.score  # fraction of test cases passed (0.0–1.0)
 ```
 

@@ -81,7 +81,7 @@ result2 = await grader_overlap.aevaluate(
 
 | Class | Import | Key inputs | What it measures |
 |-------|--------|------------|-----------------|
-| `CodeExecutionGrader` | `openjudge.graders.code.code_execution` | `response` | Test case pass rate (test cases from harness/metadata) |
+| `CodeExecutionGrader` | `openjudge.graders.code.code_execution` | `response`, `test_cases` | Test case pass rate |
 | `SyntaxCheckGrader` | `openjudge.graders.code.syntax_checker` | `response` | Syntax validity |
 | `CodeStyleGrader` | `openjudge.graders.code.code_style` | `response` | Style/lint quality |
 | `PatchSimilarityGrader` | `openjudge.graders.code.patch_similarity` | `response`, `reference` | Patch/diff similarity |
@@ -90,9 +90,12 @@ result2 = await grader_overlap.aevaluate(
 from openjudge.graders.code.code_execution import CodeExecutionGrader
 
 grader = CodeExecutionGrader(timeout=10)
-result = await grader.aevaluate(response="def add(a, b): return a + b")
+result = await grader.aevaluate(
+    response="def add(a, b): return a + b",
+    # each input holds one JSON value per line for each argument; without fn_name, stdin/stdout
+    test_cases={"fn_name": "add", "inputs": ["1\n2", "3\n4"], "outputs": ["3", "7"]},
+)
 # result.score: fraction of passed test cases (0.0–1.0).
-# Test cases must be provided via sample metadata or external harness; see grader docs.
 ```
 
 ---

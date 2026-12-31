@@ -3,7 +3,7 @@
 """
 Unit tests for CodeExecutionGrader.
 
-Tests code execution evaluation with mocked compute_score framework.
+Tests code execution evaluation, running small programs against test cases.
 
 Example:
     Run all tests:
@@ -12,11 +12,19 @@ Example:
     ```
 """
 
+import asyncio
+import json
+import multiprocessing
+import os
+import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
 
 from openjudge.graders.code.code_execution import CodeExecutionGrader
+from openjudge.graders.schema import GraderError
+from openjudge.runner.grading_runner import GradingRunner
 
 
 @pytest.mark.unit
@@ -146,42 +154,183 @@ class Solution:
         assert "generic_func" not in code
 
 
+ADD_CALLS = {"fn_name": "add_up", "inputs": ["1\n2", "3\n4"], "outputs": ["3", "7"]}
+ADD_STDIN = {"inputs": ["1 2\n", "3 4\n"], "outputs": ["3\n", "7\n"]}
+QUOTED_DATACLASS = """
+from dataclasses import dataclass
+
+@dataclass
+class Pair:
+    a: "int"
+    b: "int"
+
+def add_up(a, b):
+    pair = Pair(a, b)
+    return pair.a + pair.b
+"""
+
+
 @pytest.mark.unit
-class TestCodeExecutionWithMockedFramework:
-    """Tests with mocked compute_score framework"""
+class TestCodeExecutionWithTestCases:
+    """The response is run against the test cases of the sample"""
 
     @pytest.mark.asyncio
-    async def test_all_tests_pass(self):
-        """Test when all test cases pass (boolean True)"""
-        mock_compute_score = MagicMock(return_value=(True, {}))
-        success, _ = mock_compute_score(
-            completion="def add(a, b): return a + b",
-            test_cases='{"inputs": ["1 2"], "outputs": ["3"]}',
-            continuous=True,
-        )
-        assert success is True
+    @pytest.mark.parametrize(
+        "test_cases, response, expected",
+        [
+            (ADD_CALLS, "```python\ndef add_up(a, b):\n    return a + b\n```", 1.0),
+            (ADD_CALLS, "def add_up(a, b):\n    return 3", 0.5),
+            (ADD_CALLS, "def add_up(a, b):\n    return a - b", 0.0),
+            (ADD_CALLS, "def add_up(a, b)\n    return a + b", 0.0),
+            (ADD_CALLS, "def plus(a, b):\n    return a + b", 0.0),
+            (json.dumps(ADD_CALLS), "class Solution:\n    def add_up(self, a, b):\n        return a + b", 1.0),
+            (ADD_STDIN, "a, b = map(int, input().split())\nprint(a + b)", 1.0),
+            (ADD_STDIN, "print(3)", 0.5),
+            (ADD_CALLS, QUOTED_DATACLASS, 1.0),
+            (ADD_CALLS, f"from __future__ import annotations\n{QUOTED_DATACLASS}", 1.0),
+            (ADD_STDIN, "from __future__ import annotations\nprint(sum(map(int, input().split())))", 1.0),
+            (ADD_STDIN, "import sys\nprint(sum(map(int, sys.stdin.buffer.read().split())))", 1.0),
+        ],
+    )
+    async def test_pass_rate(self, test_cases, response, expected):
+        """The score is the ratio of test cases passed"""
+        result = await CodeExecutionGrader().aevaluate(response=response, test_cases=test_cases)
+        assert result.score == expected
+        assert "test cases passed" in result.reason
 
     @pytest.mark.asyncio
-    async def test_partial_pass_rate(self):
-        """Test when some test cases pass (float pass rate)"""
-        mock_compute_score = MagicMock(return_value=(0.6, {}))
-        success, _ = mock_compute_score(
-            completion="def add(a, b): return a - b",
-            test_cases='{"inputs": ["1 2", "3 4"], "outputs": ["3", "7"]}',
-            continuous=True,
+    @pytest.mark.parametrize(
+        "arguments, body, output, expected",
+        [
+            ("1", "return 3", "[3, 4]", 0.0),
+            ("1", "return 3", "[3]", 1.0),  # APPS wraps the expected value
+            ("1", "return [(1, 2), (3, 4)]", "[[1, 2], [3, 4]]", 1.0),
+            ("1", "return [{}, {'a': 1}]", '[{}, {"a": 1}]', 1.0),
+            ("1", "return [{}]", '[{}, {"a": 1}]', 0.0),
+            ("1", "return {1: 2}", '{"1": 2}', 1.0),
+            ('{"1": 2}\n1', "return args[0][args[1]]", "2", 1.0),
+        ],
+    )
+    async def test_compares_whole_values(self, arguments, body, output, expected):
+        """Neither the arguments nor the expected value lose a part"""
+        result = await CodeExecutionGrader().aevaluate(
+            response=f"def solve(*args):\n    {body}",
+            test_cases={"fn_name": "solve", "inputs": [arguments], "outputs": [output]},
         )
-        assert success == 0.6
+        assert result.score == expected
 
     @pytest.mark.asyncio
-    async def test_all_tests_fail(self):
-        """Test when all test cases fail"""
-        mock_compute_score = MagicMock(return_value=(False, {}))
-        success, _ = mock_compute_score(
-            completion="def add(a, b): return a - b",
-            test_cases='{"inputs": ["1 2"], "outputs": ["3"]}',
-            continuous=True,
+    @pytest.mark.parametrize(
+        "body, passed",
+        [
+            ("return a if a < 10 else -1", 10),
+            ("while a == 11: pass\n    return a", 11),
+            ("return a if a < 11 else exit()", 11),
+        ],
+    )
+    async def test_failure_after_many_passed_tests(self, body, passed):
+        """Only some of many test cases are run one by one, but a failure always counts"""
+        numbers = [str(i) for i in range(12)]
+        result = await CodeExecutionGrader(timeout=1).aevaluate(
+            response=f"def same(a):\n    {body}",
+            test_cases={"fn_name": "same", "inputs": numbers, "outputs": numbers},
         )
-        assert success is False
+        assert result.score == pytest.approx(passed / 12)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("expression, expected", [("a + b", 1.0), ("3", 0.0)])
+    async def test_not_continuous(self, expression, expected):
+        """Without partial credit every test case has to pass"""
+        result = await CodeExecutionGrader(continuous=False).aevaluate(
+            response=f"def add_up(a, b):\n    return {expression}", test_cases=ADD_CALLS
+        )
+        assert result.score == expected
+        assert "error" not in result.metadata
+
+    @pytest.mark.asyncio
+    async def test_timeout(self):
+        """Code that does not end is stopped after the grader's timeout"""
+        start = time.monotonic()
+        result = await CodeExecutionGrader(timeout=1).aevaluate(
+            response="def add_up(a, b):\n    while True:\n        pass", test_cases=ADD_CALLS
+        )
+        assert result.score == 0.0
+        assert time.monotonic() - start < 14
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "test_cases",
+        [
+            "not json",
+            "[1]",
+            {"input": ["1"], "output": ["1"]},
+            {"inputs": ["1", "2"], "outputs": ["1"]},
+            {"inputs": [], "outputs": []},
+            {"inputs": "12", "outputs": "12"},
+            {"inputs": [["1", "2"]], "outputs": ["3"]},
+            {"fn_name": "add_up", "inputs": ["1\n2"], "outputs": ["three"]},
+        ],
+    )
+    async def test_invalid_test_cases(self, test_cases):
+        """Test cases that cannot be run are not the fault of the code"""
+        result = await CodeExecutionGrader().aevaluate(response="print(1)", test_cases=test_cases)
+        assert isinstance(result, GraderError)
+
+    @pytest.mark.asyncio
+    async def test_event_loop_is_not_blocked(self):
+        """Other graders go on while the code runs"""
+        release = threading.Event()
+
+        def compute_score(**kwargs):
+            return release.wait(timeout=30), {}
+
+        grader = CodeExecutionGrader(compute_score=compute_score)
+        task = asyncio.create_task(grader.aevaluate(response="print(1)", test_cases=ADD_STDIN))
+        await asyncio.sleep(0.1)
+        assert not task.done()
+        release.set()
+        assert (await task).score == 1.0
+
+    @pytest.mark.asyncio
+    @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+    async def test_works_in_a_forked_process(self):
+        """A process that is forked after the first evaluation can evaluate, too"""
+
+        def evaluate():
+            result = asyncio.run(grader.aevaluate(response=response, test_cases=ADD_CALLS))
+            assert result.score == 1.0
+
+        grader = CodeExecutionGrader()
+        response = "def add_up(a, b):\n    return a + b"
+        await grader.aevaluate(response=response, test_cases=ADD_CALLS)
+        process = multiprocessing.get_context("fork").Process(target=evaluate)
+        process.start()
+        await asyncio.to_thread(process.join, 60)
+        if process.is_alive():
+            process.kill()
+        assert process.exitcode == 0
+
+    @pytest.mark.asyncio
+    async def test_custom_compute_score(self):
+        """A compute_score given by the user is the one that is called"""
+        compute_score = MagicMock(return_value=(0.6, {}))
+        result = await CodeExecutionGrader(compute_score=compute_score).aevaluate(
+            response="print(1)", test_cases=ADD_STDIN
+        )
+        assert result.score == 0.6
+        compute_score.assert_called_once_with(completion="print(1)", test_cases=json.dumps(ADD_STDIN), continuous=True)
+
+    @pytest.mark.asyncio
+    async def test_runner_passes_test_cases(self):
+        """Each sample of a dataset brings its own test cases"""
+        response = "def add_up(a, b):\n    return a + b"
+        dataset = [
+            {"response": response, "test_cases": ADD_CALLS},
+            {"response": response, "test_cases": {**ADD_CALLS, "outputs": ["0", "0"]}},
+        ]
+        runner = GradingRunner({"execution": CodeExecutionGrader()}, show_progress=False)
+        results = await runner.arun(dataset)
+        assert [result.score for result in results["execution"]] == [1.0, 0.0]
 
 
 @pytest.mark.unit
