@@ -98,6 +98,12 @@ For a GRPO group of size N, the number of LLM comparisons is `N*(N-1)/2`
 
 Keep N ≤ 8 for cost-sensitive settings. Use a small/fast judge model.
 
+The strategy schedules up to 32 pairs at a time. For example,
+`GRPOTournamentEvaluationStrategy(max_concurrent_pairs=4, debiased=True)`
+runs at most eight simultaneous grader calls per tournament. Each batch
+waits for its slowest pair. This bounds in-flight work while keeping the
+total comparison count and reward calculation the same.
+
 ### Position Bias Debiasing
 
 LLMs tend to prefer the first-presented response. Set `debiased=True` to run

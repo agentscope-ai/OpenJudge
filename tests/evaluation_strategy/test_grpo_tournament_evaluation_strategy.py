@@ -1,5 +1,7 @@
 """Unit tests for GRPOTournamentEvaluationStrategy."""
 
+import asyncio
+
 import pytest
 
 from openjudge.evaluation_strategy.grpo_tournament_evaluation_strategy import (
@@ -28,6 +30,70 @@ def _make_pairwise_grader(winner_map: dict):
 @pytest.mark.unit
 class TestGRPOTournamentEvaluationStrategy:
     """Tests for GRPOTournamentEvaluationStrategy."""
+
+    @pytest.mark.parametrize("limit", [0, -1, True, 1.5])
+    def test_invalid_pair_limit(self, limit: int) -> None:
+        """Reject limits that would skip the tournament or break islice."""
+        with pytest.raises(ValueError, match="max_concurrent_pairs"):
+            GRPOTournamentEvaluationStrategy(max_concurrent_pairs=limit)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("debiased", [False, True])
+    async def test_bounded_pairs_match_one_batch(self, debiased: bool) -> None:
+        """Exercise a partial final batch, invalid pairs and both orientations."""
+        active = peak = 0
+        calls = []
+        responses = list("abcdef")
+
+        async def compare(query: str, response_1: str, response_2: str) -> GraderRank | GraderError:
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            calls.append((response_1, response_2))
+            await asyncio.sleep(0)
+            active -= 1
+            if "e" in (response_1, response_2):
+                return GraderError(name="pair", error="missing", reason="no verdict")
+            order = [1, 2] if response_1 < response_2 else [2, 1]
+            return GraderRank(name="pair", rank=order, reason="lexical order")
+
+        reference = GRPOTournamentEvaluationStrategy(debiased=debiased)
+        expected = await reference.execute(compare, query="q", responses=responses)
+        expected_calls = list(calls)
+        calls.clear()
+        peak = 0
+        bounded = GRPOTournamentEvaluationStrategy(debiased=debiased, max_concurrent_pairs=4)
+        actual = await bounded.execute(compare, query="q", responses=responses)
+
+        assert actual == expected
+        assert sorted(calls) == sorted(expected_calls)
+        assert peak == (8 if debiased else 4)
+
+    @pytest.mark.asyncio
+    async def test_cancel_stops_before_starting_another_batch(self) -> None:
+        """Cancellation drains both active calls and leaves later pairs untouched."""
+        started = asyncio.Event()
+        calls = []
+        finished = []
+
+        async def compare(query: str, response_1: str, response_2: str) -> None:
+            calls.append((response_1, response_2))
+            if len(calls) == 2:
+                started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0)
+                finished.append((response_1, response_2))
+
+        strategy = GRPOTournamentEvaluationStrategy(max_concurrent_pairs=2)
+        task = asyncio.create_task(strategy.execute(compare, query="q", responses=list("abcd")))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert calls == [("a", "b"), ("a", "c")]
+        assert sorted(finished) == calls
 
     def test_initialization_defaults(self):
         strategy = GRPOTournamentEvaluationStrategy()

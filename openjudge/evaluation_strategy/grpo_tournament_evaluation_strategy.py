@@ -2,7 +2,7 @@
 
 # -*- coding: utf-8 -*-
 
-from itertools import combinations
+from itertools import combinations, islice
 from typing import Any, Awaitable, Callable, List
 
 from openjudge.evaluation_strategy.base_evaluation_strategy import (
@@ -20,7 +20,7 @@ class GRPOTournamentEvaluationStrategy(BaseEvaluationStrategy):
     rollout's net win rate as its reward signal.
 
     The reward for rollout i is:
-        r_i = (wins_i - losses_i) / (N - 1)
+        r_i = (wins_i - losses_i) / valid_comparisons_i
 
     This produces rewards in [-1.0, 1.0] that are relative within the group,
     robust to absolute scale drift, and well-suited for subjective tasks where
@@ -31,6 +31,7 @@ class GRPOTournamentEvaluationStrategy(BaseEvaluationStrategy):
             (B,A); a win is counted only when both orderings agree. Inconsistent
             pairs are skipped. This doubles the number of LLM calls but reduces
             position bias.
+        max_concurrent_pairs (int): Number of pairs to schedule per batch.
 
     Examples:
         >>> strategy = GRPOTournamentEvaluationStrategy()
@@ -42,15 +43,24 @@ class GRPOTournamentEvaluationStrategy(BaseEvaluationStrategy):
         >>> # Returns list[GraderScore] with net win rates
     """
 
-    def __init__(self, debiased: bool = False):
+    def __init__(self, debiased: bool = False, *, max_concurrent_pairs: int = 32):
         """Initialize the GRPO tournament strategy.
 
         Args:
             debiased (bool): Whether to run double-sided comparison to mitigate
                 position bias (default False). When True, the number of LLM calls
                 doubles from N*(N-1)/2 to N*(N-1).
+            max_concurrent_pairs: Positive batch size. Debiasing runs both
+                directions concurrently, so a batch can have twice this many
+                grader calls in flight.
+
+        Raises:
+            ValueError: If max_concurrent_pairs is not a positive integer.
         """
+        if type(max_concurrent_pairs) is not int or max_concurrent_pairs < 1:
+            raise ValueError("max_concurrent_pairs must be a positive integer")
         self.debiased = debiased
+        self.max_concurrent_pairs = max_concurrent_pairs
 
     async def _compare_pair(
         self,
@@ -136,25 +146,26 @@ class GRPOTournamentEvaluationStrategy(BaseEvaluationStrategy):
         if n < 2:
             raise ValueError("At least 2 responses are required for a tournament.")
 
-        pairs = list(combinations(range(n), 2))
+        pairs = combinations(range(n), 2)
         compare_fn = self._compare_pair_debiased if self.debiased else self._compare_pair
-
-        outcomes = await _gather_with_cleanup(
-            *[compare_fn(call_fn, query, responses[i], responses[j]) for i, j in pairs]
-        )
-
         wins = [0] * n
         valid_comparisons = [0] * n
 
-        for (i, j), outcome in zip(pairs, outcomes):
-            if outcome is None:
-                continue
-            valid_comparisons[i] += 1
-            valid_comparisons[j] += 1
-            if outcome == 0:
-                wins[i] += 1
-            else:
-                wins[j] += 1
+        # A semaphore inside each grader would still queue a task for every
+        # pair. Only create the next batch after draining the current one.
+        while batch := list(islice(pairs, self.max_concurrent_pairs)):
+            outcomes = await _gather_with_cleanup(
+                *(compare_fn(call_fn, query, responses[i], responses[j]) for i, j in batch)
+            )
+            for (i, j), outcome in zip(batch, outcomes):
+                if outcome is None:
+                    continue
+                valid_comparisons[i] += 1
+                valid_comparisons[j] += 1
+                if outcome == 0:
+                    wins[i] += 1
+                else:
+                    wins[j] += 1
 
         results: List[GraderScore] = []
         for idx in range(n):
