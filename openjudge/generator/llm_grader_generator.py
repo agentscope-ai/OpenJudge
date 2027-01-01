@@ -14,10 +14,14 @@ from openjudge.generator.base_generator import (
     BaseGraderGenerator,
     GraderGeneratorConfig,
 )
+from openjudge.generator.iterative_rubric.query_rubric_generator import (
+    LISTWISE_EVALUATION_TEMPLATE,
+    POINTWISE_EVALUATION_TEMPLATE,
+)
 from openjudge.graders.llm_grader import LLMGrader
 from openjudge.graders.schema import GraderMode
 from openjudge.models.base_chat_model import BaseChatModel
-from openjudge.models.schema.prompt_template import PromptTemplate
+from openjudge.models.schema.prompt_template import LanguageEnum, PromptTemplate
 
 
 @dataclass
@@ -98,13 +102,36 @@ class LLMGraderGenerator(BaseGraderGenerator):
             >>> grader = await generator.generate(dataset, config)
         """
         rubrics = await self._generate_rubrics(dataset, **kwargs)
-        return LLMGrader(
-            model=self.config.model,  # type: ignore
-            name=self.config.grader_name,
-            mode=self.config.grader_mode,  # type: ignore
-            template=self.config.custom_evaluation_prompt,  # type: ignore
-            rubrics=rubrics,
-        )
+        language = getattr(self.config, "language", LanguageEnum.EN)
+        grader_kwargs = {
+            "model": self.config.model,  # type: ignore
+            "name": self.config.grader_name,
+            "mode": self.config.grader_mode,  # type: ignore
+            "rubrics": rubrics,
+            "language": language,
+        }
+
+        if self.config.grader_mode == GraderMode.POINTWISE:
+            grader_kwargs["min_score"] = getattr(self.config, "min_score", 0)
+            grader_kwargs["max_score"] = getattr(self.config, "max_score", 1)
+
+        if self.config.custom_evaluation_prompt is not None:
+            grader_kwargs["template"] = self.config.custom_evaluation_prompt
+        elif self.config.grader_mode == GraderMode.LISTWISE:
+            grader_kwargs["template"] = LISTWISE_EVALUATION_TEMPLATE
+        else:
+            grader_kwargs["template"] = POINTWISE_EVALUATION_TEMPLATE
+
+        task_description = getattr(self.config, "task_description", None)
+        if task_description:
+            if language == LanguageEnum.ZH:
+                grader_kwargs["task_description_section"] = f"\n## 任务场景描述\n{task_description}\n"
+            else:
+                grader_kwargs["task_description_section"] = f"\n## Task Description\n{task_description}\n"
+        else:
+            grader_kwargs["task_description_section"] = ""
+
+        return LLMGrader(**grader_kwargs)
 
     @abstractmethod
     async def _generate_rubrics(self, dataset: List[dict], **kwargs) -> str:
