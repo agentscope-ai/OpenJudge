@@ -142,6 +142,7 @@ class IterativePointwiseRubricsGeneratorConfig(IterativeRubricsGeneratorConfig):
 
     def __post_init__(self):
         """Automatically set grader_mode to POINTWISE."""
+        super().__post_init__()
         # Set grader_mode automatically
         object.__setattr__(self, "grader_mode", GraderMode.POINTWISE)
 
@@ -157,6 +158,7 @@ class IterativeListwiseRubricsGeneratorConfig(IterativeRubricsGeneratorConfig):
 
     def __post_init__(self):
         """Automatically set grader_mode to LISTWISE."""
+        super().__post_init__()
         # Set grader_mode automatically
         object.__setattr__(self, "grader_mode", GraderMode.LISTWISE)
 
