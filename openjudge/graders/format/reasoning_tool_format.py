@@ -11,6 +11,7 @@ from openjudge.evaluation_strategy.base_evaluation_strategy import (
 )
 from openjudge.graders.base_grader import BaseGrader
 from openjudge.graders.schema import GraderMode, GraderScore
+from openjudge.utils.json_utils import reject_non_finite
 
 
 class ReasoningToolCallFormatGrader(BaseGrader):
@@ -92,10 +93,12 @@ class ReasoningToolCallFormatGrader(BaseGrader):
             >>> print(result.score)
             1.0
         """
-        # Extract tag contents
+        # Extract tag contents outside <think>...</think> so tags discussed inside
+        # the thought block are neither mistaken for output tags nor parsed as tool calls.
         think_matches = self._think_pattern.search(response)
-        answer_matches = self._answer_pattern.search(response)
-        tool_call_matches = self._tool_call_pattern.findall(response)
+        outside_think = self._think_pattern.sub("", response)
+        answer_matches = self._answer_pattern.search(outside_think)
+        tool_call_matches = self._tool_call_pattern.findall(outside_think)
 
         has_think_tag = think_matches is not None
         has_answer_tag = answer_matches is not None
@@ -118,8 +121,8 @@ class ReasoningToolCallFormatGrader(BaseGrader):
                     valid_format = (
                         response.count("<think>") == 1
                         and response.count("</think>") == 1
-                        and response.count("<answer>") == 1
-                        and response.count("</answer>") == 1
+                        and outside_think.count("<answer>") == 1
+                        and outside_think.count("</answer>") == 1
                     )
 
                 if valid_format:
@@ -144,7 +147,7 @@ class ReasoningToolCallFormatGrader(BaseGrader):
 
                 # Check if <tool_call> and </tool_call> tags appear in pairs
                 if valid_format:
-                    if response.count("<tool_call>") != response.count(
+                    if outside_think.count("<tool_call>") != outside_think.count(
                         "</tool_call>",
                     ):
                         valid_format = False
@@ -152,39 +155,33 @@ class ReasoningToolCallFormatGrader(BaseGrader):
                 # Check for consecutive duplicate tags
                 if valid_format:
                     if self._consecutive_end_tool_call_tag_pattern.search(
-                        response,
+                        outside_think,
                     ) or self._consecutive_start_tool_call_tag_pattern.search(
-                        response,
+                        outside_think,
                     ):
                         valid_format = False
 
                 # Check tool_call JSON format
                 valid_tool_call_json = True
-                tool_calls = []
                 if valid_format:
                     for tool_call_content in tool_call_matches:
                         try:
                             tool_call_json = json.loads(
                                 tool_call_content.strip(),
+                                parse_constant=reject_non_finite,
                             )
-                            # A tool call must be an object with both required fields.
-                            if not isinstance(tool_call_json, dict) or not (
-                                "name" in tool_call_json and "arguments" in tool_call_json
+                            # A tool call must be an object with a non-empty string name
+                            # and an arguments field.
+                            if (
+                                not isinstance(tool_call_json, dict)
+                                or "name" not in tool_call_json
+                                or "arguments" not in tool_call_json
+                                or not isinstance(tool_call_json["name"], str)
+                                or not tool_call_json["name"].strip()
                             ):
                                 valid_tool_call_json = False
                                 break
-                            tool_calls.append(
-                                {
-                                    "function": {
-                                        "name": tool_call_json["name"],
-                                        "arguments": json.dumps(
-                                            tool_call_json["arguments"],
-                                            ensure_ascii=False,
-                                        ),
-                                    },
-                                },
-                            )
-                        except json.JSONDecodeError:
+                        except ValueError:
                             valid_tool_call_json = False
                             break
 
