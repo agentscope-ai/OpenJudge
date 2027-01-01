@@ -30,6 +30,21 @@ _CJK_PUNCTUATION = set(
 _ALL_PUNCTUATION = set(string.punctuation) | _CJK_PUNCTUATION
 
 
+def _strip_accents(text: str) -> str:
+    """Remove combining accent marks while preserving CJK voiced marks and Hangul syllables."""
+    parts = []
+    for char in text:
+        # Keep precomposed Hangul syllables intact instead of splitting them into Jamo.
+        if "\uac00" <= char <= "\ud7a3":
+            parts.append(char)
+            continue
+        # Use canonical NFD (not NFKD) so normalize_unicode=False does not fold compatibility characters,
+        # and preserve Japanese combining voiced/semi-voiced sound marks (dakuten/handakuten).
+        decomposed = unicodedata.normalize("NFD", char)
+        parts.append("".join(c for c in decomposed if not unicodedata.combining(c) or c in ("\u3099", "\u309a")))
+    return unicodedata.normalize("NFC", "".join(parts))
+
+
 # pylint: disable=redefined-outer-name
 def normalize_text(
     text: str,
@@ -67,7 +82,8 @@ def normalize_text(
         return ""
 
     # Don't convert to lowercase if case sensitivity is needed
-    if not case_sensitive and lowercase:
+    should_lowercase = not case_sensitive and lowercase
+    if should_lowercase:
         text = text.lower()
 
     # Remove punctuation (both ASCII and CJK)
@@ -77,7 +93,8 @@ def normalize_text(
     # Remove English articles (only meaningful for English text)
     if remove_articles:
         # Use word boundaries to ensure only complete words are matched
-        text = re.sub(r"\b(a|an|the)\b", " ", text, flags=re.IGNORECASE)
+        article_flags = re.IGNORECASE if should_lowercase else 0
+        text = re.sub(r"\b(a|an|the)\b", " ", text, flags=article_flags)
 
     # Remove extra whitespace
     if remove_extra_whitespace:
@@ -127,11 +144,9 @@ def normalize_text_advanced(
     if normalize_unicode:
         text = unicodedata.normalize("NFKC", text)
 
-    # Remove accent marks (only for combining characters, not CJK)
+    # Remove accent marks (only for combining diacritics, preserving CJK marks/syllables)
     if remove_accents:
-        # Re-normalize to NFKD temporarily to separate combining chars
-        decomposed = unicodedata.normalize("NFKD", text)
-        text = "".join(char for char in decomposed if not unicodedata.combining(char))
+        text = _strip_accents(text)
 
     # Convert to lowercase
     if lowercase:
@@ -274,7 +289,7 @@ def normalize_urls(text: str, replace_with: str = " URL ") -> str:
         >>> normalize_urls(text)
         'Visit  URL  for more info'
     """
-    url_pattern = r"http[s]?://(?:[a-zA-Z]|[0-9]|[$-_@.&+]|[!*\\(\\),]|(?:%[0-9a-fA-F][0-9a-fA-F]))+"
+    url_pattern = r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+"
     return re.sub(url_pattern, replace_with, text)
 
 
@@ -294,7 +309,7 @@ def normalize_emails(text: str, replace_with: str = " EMAIL ") -> str:
         >>> normalize_emails(text)
         'Contact me at  EMAIL '
     """
-    email_pattern = r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b"
+    email_pattern = r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
     return re.sub(email_pattern, replace_with, text)
 
 
