@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """OpenAI Client."""
 
-import asyncio
 import copy
 import inspect
 import os
+import sys
 from typing import Any, AsyncGenerator, Callable, Dict, Literal, Type
 
 from loguru import logger
@@ -75,6 +75,65 @@ def _merge_tool_call_deltas(calls: dict[int, dict[str, Any]], deltas: list[dict[
         function = delta.get("function") or {}
         for field in ("name", "arguments"):
             call["function"][field] += function.get(field) or ""
+
+
+def _validate_structured_object(parsed: Any, structured_model: Any) -> dict[str, Any]:
+    """Ensure ``parsed`` is a JSON object and validate it against ``structured_model``."""
+    if isinstance(parsed, BaseModel):
+        parsed = parsed.model_dump()
+    if not isinstance(parsed, dict):
+        raise ValueError(
+            f"Structured response must decode to a JSON object, got {type(parsed).__name__}.",
+        )
+    if isinstance(structured_model, type) and issubclass(structured_model, BaseModel):
+        return structured_model.model_validate(parsed).model_dump()
+    return parsed
+
+
+def _parse_structured_content(content: Any, structured_model: Any) -> dict[str, Any]:
+    """Decode and validate structured JSON output against ``structured_model``."""
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("Structured response content is empty.")
+
+    return _validate_structured_object(repair_and_load_json(content), structured_model)
+
+
+def _single_stream_choice(choices: list[Any]) -> Any:
+    """Return the sole choice 0 from a stream chunk or reject multi-choice streams."""
+    if len(choices) > 1:
+        raise ValueError("Streaming responses with multiple choices are not supported.")
+    choice = choices[0]
+    choice_index = getattr(choice, "index", 0)
+    if choice_index not in (0, None):
+        raise ValueError(
+            f"Streaming responses with multiple choices are not supported (got choice index {choice_index}).",
+        )
+    return choice
+
+
+def _update_stream_finish_reason(choice: Any, current_finish_reason: str | None) -> str | None:
+    """Enforce terminal finish_reason invariants for a streamed choice chunk."""
+    delta = getattr(choice, "delta", None)
+    delta_content = getattr(delta, "content", None) if delta else None
+    delta_tool_calls = getattr(delta, "tool_calls", None) if delta else None
+    delta_function_call = getattr(delta, "function_call", None) if delta else None
+    delta_refusal = getattr(delta, "refusal", None) if delta else None
+    if current_finish_reason is not None and (
+        delta_content or delta_tool_calls or delta_function_call or delta_refusal
+    ):
+        raise ValueError(f"Received streamed delta after finish_reason '{current_finish_reason}'.")
+
+    choice_finish_reason = getattr(choice, "finish_reason", None)
+    if choice_finish_reason is not None:
+        if not isinstance(choice_finish_reason, str) or not choice_finish_reason:
+            raise ValueError("Invalid finish_reason in streamed response.")
+        if current_finish_reason is not None and current_finish_reason != choice_finish_reason:
+            raise ValueError(
+                f"Conflicting finish_reason in streamed response: "
+                f"{current_finish_reason!r} vs {choice_finish_reason!r}.",
+            )
+        return choice_finish_reason
+    return current_finish_reason
 
 
 class OpenAIChatModel(BaseChatModel):
@@ -273,6 +332,7 @@ class OpenAIChatModel(BaseChatModel):
             # Use simple json_object format for models that don't support complex JSON schema
             # deepseek rejects response_format {"type": "json_schema"} with HTTP 400
             # ("This response_format type is unavailable now"); only json_object works.
+            response_format: Any = structured_model
             if (
                 "qwen" in self.model.lower()
                 or "gemini" in self.model.lower()
@@ -283,14 +343,14 @@ class OpenAIChatModel(BaseChatModel):
                     f"Model '{self.model}' detected: Automatically switching to "
                     "'json_object' response_format for compatibility"
                 )
-                structured_model = {"type": "json_object"}
+                response_format = {"type": "json_object"}
 
-            kwargs["response_format"] = structured_model
+            kwargs["response_format"] = response_format
 
             if not stream:
                 kwargs.pop("stream", None)
                 response = await self.client.chat.completions.parse(**kwargs)
-            elif isinstance(structured_model, type) and issubclass(structured_model, BaseModel):
+            elif isinstance(response_format, type) and issubclass(response_format, BaseModel):
                 kwargs.pop("stream", None)
                 return self._handle_structured_stream(kwargs, structured_model, callback)
             else:
@@ -310,23 +370,45 @@ class OpenAIChatModel(BaseChatModel):
         structured_model: Type[BaseModel],
         callback: Callable | None,
     ) -> AsyncGenerator[ChatResponse, None]:
-        async with self.client.chat.completions.stream(**request) as stream:
-            role = "assistant"
+        manager = self.client.chat.completions.stream(**request)
+        role = "assistant"
+        finish_reason: str | None = None
+        entered = False
+        try:
+            # Explicit lifecycle management keeps __aexit__ errors from masking stream failures.
+            stream = await manager.__aenter__()  # pylint: disable=unnecessary-dunder-call
+            entered = True
             async for event in stream:
                 if event.type == "chunk" and event.chunk.choices:
-                    delta = event.chunk.choices[0].delta
-                    role = delta.role or role
-                    data = delta.model_dump()
-                    data["role"] = role
-                    yield ChatResponse(**data)
+                    choice = _single_stream_choice(event.chunk.choices)
+                    finish_reason = _update_stream_finish_reason(choice, finish_reason)
+                    delta = getattr(choice, "delta", None)
+                    if delta is not None:
+                        role = delta.role or role
+                        data = delta.model_dump()
+                        data["role"] = role
+                        yield ChatResponse(**data)
 
             completion = await stream.get_final_completion()
-            if not completion.choices:
-                raise ValueError("No choices found in the structured response stream.")
-            choice = completion.choices[0]
-            if choice.finish_reason != "stop" or choice.message.parsed is None:
-                raise ValueError("Structured response stream did not finish with a validated response.")
-            yield self._handle_non_streaming_response(completion, structured_model, callback)
+        finally:
+            if entered:
+                try:
+                    await manager.__aexit__(*sys.exc_info())  # pylint: disable=unnecessary-dunder-call
+                except Exception as error:
+                    logger.warning(f"Failed to close the structured chat stream: {error}")
+            else:
+                await _close_provider_stream(manager)
+
+        if not completion.choices:
+            raise ValueError("No choices found in the structured response stream.")
+        choice = _single_stream_choice(completion.choices)
+        if finish_reason is not None and choice.finish_reason != finish_reason:
+            raise ValueError(
+                f"Conflicting finish_reason in streamed response: " f"{finish_reason!r} vs {choice.finish_reason!r}.",
+            )
+        if choice.finish_reason != "stop" or choice.message.parsed is None:
+            raise ValueError("Structured response stream did not finish with a validated response.")
+        yield self._handle_non_streaming_response(completion, structured_model, callback)
 
     def _handle_non_streaming_response(
         self,
@@ -364,35 +446,11 @@ class OpenAIChatModel(BaseChatModel):
             parsed_response = ChatResponse(**message_data)
 
             if structured_model:
-                try:
-                    # Check if message has parsed attribute (from chat.completions.parse)
-                    if hasattr(choice.message, "parsed") and choice.message.parsed:
-                        parsed = choice.message.parsed.model_dump()
-                        # Ensure parsed is always a dict
-                        if not isinstance(parsed, dict):
-                            parsed = {"result": parsed} if parsed is not None else {}
-                        parsed_response.parsed = parsed
-                    else:
-                        # Fallback to parsing content as JSON
-                        content = choice.message.content
-                        if content:
-                            parsed = repair_and_load_json(content)
-                            # Ensure parsed is always a dict
-                            if not isinstance(parsed, dict):
-                                parsed = {"result": parsed} if parsed is not None else {}
-                            parsed_response.parsed = parsed
-                        else:
-                            parsed_response.parsed = {}
-                except AttributeError:
-                    content = choice.message.content
-                    if content:
-                        parsed = repair_and_load_json(content)
-                        # Ensure parsed is always a dict
-                        if not isinstance(parsed, dict):
-                            parsed = {"result": parsed} if parsed is not None else {}
-                        parsed_response.parsed = parsed
-                    else:
-                        parsed_response.parsed = {}
+                sdk_parsed = getattr(choice.message, "parsed", None)
+                if sdk_parsed is not None:
+                    parsed_response.parsed = _validate_structured_object(sdk_parsed, structured_model)
+                else:
+                    parsed_response.parsed = _parse_structured_content(choice.message.content, structured_model)
         else:
             raise ValueError("No choices found in the response.")
 
@@ -432,57 +490,61 @@ class OpenAIChatModel(BaseChatModel):
         full_content = ""
         tool_calls: dict[int, dict[str, Any]] = {}
         stream_exhausted = False
+        finish_reason: str | None = None
         last_chunk = None
         role = "assistant"  # Default role for responses
 
         # Handle different types of streaming responses
         # Some models return AsyncChatCompletionStreamManager, others return async generators
         stream = response
-        if not hasattr(response, "__aiter__"):
-            # If response is not directly iterable, try to get the stream
-            # This handles cases like AsyncChatCompletionStreamManager
-            if hasattr(response, "__stream__"):
-                stream = response.__stream__()
-            elif callable(getattr(response, "stream", None)):
-                stream = response.stream()
-            elif callable(getattr(response, "__aiter__", None)):
-                stream = response
-            else:
-                # Last resort - try to treat it as a regular async iterable
-                stream = response
-
         try:
+            if not hasattr(response, "__aiter__"):
+                # If response is not directly iterable, try to get the stream
+                # This handles cases like AsyncChatCompletionStreamManager
+                if hasattr(response, "__stream__"):
+                    stream = response.__stream__()
+                elif callable(getattr(response, "stream", None)):
+                    stream = response.stream()
+                elif callable(getattr(response, "__aiter__", None)):
+                    stream = response
+                else:
+                    # Last resort - try to treat it as a regular async iterable
+                    stream = response
+
             async for chunk in stream:
-                if chunk.choices and len(chunk.choices) > 0:
-                    choice = chunk.choices[0]
-                    delta = getattr(choice, "delta", None)
-                    if delta:
-                        # Get role from first chunk if available
-                        if getattr(delta, "role", None):
-                            role = delta.role
+                if not chunk.choices:
+                    continue
 
-                        # Accumulate content
-                        if getattr(delta, "content", None):
-                            full_content += delta.content
+                choice = _single_stream_choice(chunk.choices)
+                finish_reason = _update_stream_finish_reason(choice, finish_reason)
+                delta = getattr(choice, "delta", None)
 
-                        # Create ChatResponse from chunk with proper role
-                        chunk_data = delta.model_dump()
-                        _merge_tool_call_deltas(tool_calls, chunk_data.get("tool_calls") or [])
-                        chunk_data["role"] = role  # Ensure role is always set
-                        chunk_response = ChatResponse(**chunk_data)
-                        yield chunk_response
-                        last_chunk = chunk
+                if delta:
+                    # Get role from first chunk if available
+                    if getattr(delta, "role", None):
+                        role = delta.role
+
+                    # Accumulate content
+                    if getattr(delta, "content", None):
+                        full_content += delta.content
+
+                    # Create ChatResponse from chunk with proper role
+                    chunk_data = delta.model_dump()
+                    _merge_tool_call_deltas(tool_calls, chunk_data.get("tool_calls") or [])
+                    chunk_data["role"] = role  # Ensure role is always set
+                    chunk_response = ChatResponse(**chunk_data)
+                    yield chunk_response
+                    last_chunk = chunk
             stream_exhausted = True
-        except (asyncio.CancelledError, GeneratorExit):
-            await _close_provider_stream(stream)
-            raise
         except Exception as e:
             logger.warning(f"Error during streaming: {e}")
             raise
+        finally:
+            await _close_provider_stream(stream)
+            if stream is not response:
+                await _close_provider_stream(response)
 
-        if tool_calls and (
-            not stream_exhausted or getattr(last_chunk.choices[0], "finish_reason", None) not in {"tool_calls", "stop"}
-        ):
+        if tool_calls and (not stream_exhausted or finish_reason not in {"tool_calls", "stop"}):
             raise ValueError("Tool-call stream did not finish successfully.")
 
         # Process final chunk with accumulated content and parsed data
@@ -500,17 +562,13 @@ class OpenAIChatModel(BaseChatModel):
 
                 # Parse structured output if needed
                 if structured_model:
-                    if getattr(final_choice, "finish_reason", None) != "stop":
+                    if finish_reason != "stop":
                         raise ValueError("Structured response stream did not finish successfully.")
                     try:
-                        # Try to parse the full content as structured output
-                        parsed = repair_and_load_json(full_content)
-                        if not isinstance(parsed, dict):
-                            parsed = {"result": parsed} if parsed is not None else {}
-                        final_response.parsed = parsed
+                        final_response.parsed = _parse_structured_content(full_content, structured_model)
                     except Exception as e:
                         logger.warning(f"Failed to parse structured output from streamed response: {e}")
-                        final_response.parsed = {}
+                        raise
 
                 # Apply callback if provided
                 if callback and callable(callback):
